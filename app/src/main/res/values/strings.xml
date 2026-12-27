@@ -55,6 +55,12 @@
     <string name="connection_capture_failed">Capture failed. Please try again.</string>
     <string name="connection_af_on">AF</string>
     <string name="connection_af_off">No AF</string>
+    <string name="connection_live_view_start">Start Live View</string>
+    <string name="connection_live_view_stop">Stop Live View</string>
+    <string name="connection_live_view_grab_frame">Grab frame</string>
+    <string name="connection_live_view_frame_info">Frame: %1$d B · JPEG offset: %2$s</string>
+    <string name="connection_live_view_saved_path">Saved: %1$s</string>
+    <string name="connection_live_view_failed">Live View error</string>
     <string name="connection_action_scan">Check connection</string>
     <string name="connection_action_request_permission">Request permission again</string>
     <string name="connection_action_retry">Retry</string>

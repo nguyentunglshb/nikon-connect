@@ -23,6 +23,10 @@ class NikonCamera(
     @Volatile
     private var supportedOperations: Set<Int>? = null
 
+    @Volatile
+    var isLiveViewActive: Boolean = false
+        private set
+
     val isSessionOpen: Boolean
         get() = session.isSessionOpen
 
@@ -50,7 +54,79 @@ class NikonCamera(
      * Đóng phiên điều khiển PTP (`CloseSession` 0x1003) êm đẹp trước khi đóng kết nối USB.
      */
     suspend fun closeSession(timeoutMs: Int = PtpTransport.DEFAULT_TIMEOUT_MS) {
+        isLiveViewActive = false
         session.closeSession(timeoutMs = timeoutMs)
+    }
+
+    /**
+     * Bật chế độ Live View (`PTP_OC_NIKON_StartLiveView` 0x9201) và chờ máy sẵn sàng.
+     */
+    suspend fun startLiveView(
+        readyTimeoutMs: Long = DEFAULT_READY_TIMEOUT_MS,
+        pollIntervalMs: Long = DEFAULT_POLL_INTERVAL_MS
+    ) {
+        if (!isSessionOpen) {
+            openSession()
+        }
+        session.execute(operationCode = OPERATION_START_LIVE_VIEW)
+        val ops = supportedOperations
+        val supportsDeviceReady = ops == null || OPERATION_DEVICE_READY in ops
+        if (supportsDeviceReady) {
+            waitUntilReady(timeoutMs = readyTimeoutMs, pollIntervalMs = pollIntervalMs)
+        }
+        isLiveViewActive = true
+    }
+
+    /**
+     * Tắt chế độ Live View (`PTP_OC_NIKON_EndLiveView` 0x9202).
+     */
+    suspend fun endLiveView(timeoutMs: Int = PtpTransport.DEFAULT_TIMEOUT_MS) {
+        if (!isSessionOpen) {
+            isLiveViewActive = false
+            return
+        }
+        try {
+            session.execute(
+                operationCode = OPERATION_END_LIVE_VIEW,
+                timeoutMs = timeoutMs
+            )
+        } finally {
+            isLiveViewActive = false
+        }
+    }
+
+    /**
+     * Lấy một khung hình Live View raw (header Nikon + JPEG) qua `PTP_OC_NIKON_GetLiveViewImg` (0x9203).
+     * Tự thử lại ngắn khi máy tạm báo `0x2019` (`RESPONSE_DEVICE_BUSY`).
+     */
+    suspend fun getLiveViewImage(
+        maxBusyRetries: Int = DEFAULT_LIVE_VIEW_BUSY_RETRIES,
+        retryDelayMs: Long = DEFAULT_LIVE_VIEW_RETRY_DELAY_MS
+    ): ByteArray {
+        require(maxBusyRetries >= 0) { "maxBusyRetries must be >= 0" }
+        require(retryDelayMs >= 0) { "retryDelayMs must be >= 0" }
+
+        var attempts = 0
+        while (true) {
+            val response = session.execute(
+                operationCode = OPERATION_GET_LIVE_VIEW_IMG,
+                okCodes = DEVICE_READY_OK_CODES
+            )
+            if (response.code == PtpConstants.RESPONSE_OK) {
+                return response.data
+                    ?: throw PtpProtocolException("GetLiveViewImg không trả về dữ liệu")
+            }
+            if (attempts >= maxBusyRetries) {
+                throw PtpProtocolException(
+                    message = "Máy ảnh bận khi lấy khung Live View sau ${attempts + 1} lần thử",
+                    responseCode = PtpConstants.RESPONSE_DEVICE_BUSY
+                )
+            }
+            attempts++
+            if (retryDelayMs > 0) {
+                delayFn(retryDelayMs)
+            }
+        }
     }
 
     /**
@@ -125,6 +201,7 @@ class NikonCamera(
     }
 
     override fun close() {
+        isLiveViewActive = false
         session.close()
     }
 
@@ -132,6 +209,8 @@ class NikonCamera(
         // Nguồn: libgphoto2 camlibs/ptp2/ptp.h
         const val OPERATION_DEVICE_READY: Int = 0x90C8 // PTP_OC_NIKON_DeviceReady
         const val OPERATION_START_LIVE_VIEW: Int = 0x9201 // PTP_OC_NIKON_StartLiveView
+        const val OPERATION_END_LIVE_VIEW: Int = 0x9202 // PTP_OC_NIKON_EndLiveView
+        const val OPERATION_GET_LIVE_VIEW_IMG: Int = 0x9203 // PTP_OC_NIKON_GetLiveViewImg
         const val OPERATION_INITIATE_CAPTURE_REC_IN_MEDIA: Int = 0x9207 // PTP_OC_NIKON_InitiateCaptureRecInMedia
 
         // Tham số cho ptp_nikon_capture2 (libgphoto2 camlibs/ptp2/ptp.h):
@@ -143,6 +222,8 @@ class NikonCamera(
         const val CAPTURE_COMMAND_TIMEOUT_MS: Int = 10_000
         const val DEFAULT_READY_TIMEOUT_MS: Long = 15_000L
         const val DEFAULT_POLL_INTERVAL_MS: Long = 100L
+        const val DEFAULT_LIVE_VIEW_BUSY_RETRIES: Int = 20
+        const val DEFAULT_LIVE_VIEW_RETRY_DELAY_MS: Long = 50L
 
         private val DEVICE_READY_OK_CODES: Set<Int> = setOf(
             PtpConstants.RESPONSE_OK,

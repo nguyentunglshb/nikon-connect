@@ -55,9 +55,11 @@ fun ShutterControl(
     autofocusEnabled: Boolean,
     onCapture: () -> Unit,
     onAutofocusChange: (Boolean) -> Unit,
+    controlsEnabled: Boolean = true,
     modifier: Modifier = Modifier
 ) {
     val isCapturing = captureStatus is CaptureStatus.Capturing
+    val interactive = controlsEnabled && !isCapturing
 
     Column(
         modifier = modifier.fillMaxWidth(),
@@ -73,12 +75,13 @@ fun ShutterControl(
         ) {
             AutofocusTogglePill(
                 autofocusEnabled = autofocusEnabled,
-                enabled = !isCapturing,
+                enabled = interactive,
                 onToggle = { onAutofocusChange(!autofocusEnabled) }
             )
 
             ShutterButton(
                 isCapturing = isCapturing,
+                enabled = interactive,
                 onClick = onCapture
             )
         }
@@ -88,6 +91,7 @@ fun ShutterControl(
 @Composable
 private fun ShutterButton(
     isCapturing: Boolean,
+    enabled: Boolean,
     onClick: () -> Unit
 ) {
     val haptic = LocalHapticFeedback.current
@@ -105,7 +109,7 @@ private fun ShutterButton(
     val label = stringResource(
         if (isCapturing) R.string.connection_action_capturing else R.string.connection_action_capture
     )
-    val ringColor = if (isCapturing) {
+    val ringColor = if (!enabled) {
         MaterialTheme.colorScheme.outline
     } else {
         MaterialTheme.colorScheme.onBackground
@@ -119,11 +123,12 @@ private fun ShutterButton(
     Box(
         modifier = Modifier
             .size(76.dp)
+            .alpha(if (enabled || isCapturing) 1f else 0.5f)
             .clip(CircleShape)
             .border(width = 3.dp, color = ringColor, shape = CircleShape)
             .semantics { contentDescription = label }
             .clickable(
-                enabled = !isCapturing,
+                enabled = enabled,
                 role = Role.Button,
                 interactionSource = interactionSource,
                 indication = null,

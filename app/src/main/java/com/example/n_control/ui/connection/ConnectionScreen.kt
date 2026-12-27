@@ -44,6 +44,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -55,6 +56,7 @@ import com.example.n_control.ui.theme.NControlTheme
 import com.example.n_control.viewmodel.CaptureStatus
 import com.example.n_control.viewmodel.ConnectionErrorReason
 import com.example.n_control.viewmodel.ConnectionState
+import com.example.n_control.viewmodel.LiveViewStatus
 
 @Composable
 fun ConnectionScreen(
@@ -63,6 +65,8 @@ fun ConnectionScreen(
     onDisconnect: () -> Unit,
     onCapture: () -> Unit = {},
     onAutofocusChange: (Boolean) -> Unit = {},
+    onToggleLiveView: () -> Unit = {},
+    onGrabLiveViewFrame: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     Scaffold(
@@ -83,7 +87,9 @@ fun ConnectionScreen(
                     onRefresh = onRefresh,
                     onDisconnect = onDisconnect,
                     onCapture = onCapture,
-                    onAutofocusChange = onAutofocusChange
+                    onAutofocusChange = onAutofocusChange,
+                    onToggleLiveView = onToggleLiveView,
+                    onGrabLiveViewFrame = onGrabLiveViewFrame
                 )
             } else {
                 PortraitConnectionLayout(
@@ -91,7 +97,9 @@ fun ConnectionScreen(
                     onRefresh = onRefresh,
                     onDisconnect = onDisconnect,
                     onCapture = onCapture,
-                    onAutofocusChange = onAutofocusChange
+                    onAutofocusChange = onAutofocusChange,
+                    onToggleLiveView = onToggleLiveView,
+                    onGrabLiveViewFrame = onGrabLiveViewFrame
                 )
             }
         }
@@ -104,7 +112,9 @@ private fun PortraitConnectionLayout(
     onRefresh: () -> Unit,
     onDisconnect: () -> Unit,
     onCapture: () -> Unit,
-    onAutofocusChange: (Boolean) -> Unit
+    onAutofocusChange: (Boolean) -> Unit,
+    onToggleLiveView: () -> Unit,
+    onGrabLiveViewFrame: () -> Unit
 ) {
     Column(
         modifier = Modifier.fillMaxSize(),
@@ -127,7 +137,9 @@ private fun PortraitConnectionLayout(
             onRefresh = onRefresh,
             onDisconnect = onDisconnect,
             onCapture = onCapture,
-            onAutofocusChange = onAutofocusChange
+            onAutofocusChange = onAutofocusChange,
+            onToggleLiveView = onToggleLiveView,
+            onGrabLiveViewFrame = onGrabLiveViewFrame
         )
     }
 }
@@ -138,7 +150,9 @@ private fun LandscapeConnectionLayout(
     onRefresh: () -> Unit,
     onDisconnect: () -> Unit,
     onCapture: () -> Unit,
-    onAutofocusChange: (Boolean) -> Unit
+    onAutofocusChange: (Boolean) -> Unit,
+    onToggleLiveView: () -> Unit,
+    onGrabLiveViewFrame: () -> Unit
 ) {
     Row(
         modifier = Modifier.fillMaxSize(),
@@ -168,7 +182,9 @@ private fun LandscapeConnectionLayout(
                 onRefresh = onRefresh,
                 onDisconnect = onDisconnect,
                 onCapture = onCapture,
-                onAutofocusChange = onAutofocusChange
+                onAutofocusChange = onAutofocusChange,
+                onToggleLiveView = onToggleLiveView,
+                onGrabLiveViewFrame = onGrabLiveViewFrame
             )
         }
     }
@@ -419,6 +435,83 @@ private fun ConnectedContent(state: ConnectionState.Connected) {
                 )
             }
         }
+
+        LiveViewDiagnosticCard(status = state.liveViewStatus)
+    }
+}
+
+@Composable
+private fun LiveViewDiagnosticCard(status: LiveViewStatus) {
+    when (status) {
+        LiveViewStatus.Idle -> Unit
+        LiveViewStatus.Busy -> {
+            LinearProgressIndicator(
+                modifier = Modifier.fillMaxWidth(),
+                color = MaterialTheme.colorScheme.primary,
+                trackColor = MaterialTheme.colorScheme.surface
+            )
+        }
+        is LiveViewStatus.FrameSaved -> {
+            val offsetText = status.summary.jpegStartOffset?.toString()
+                ?: stringResource(R.string.connection_value_unknown)
+            Surface(
+                color = MaterialTheme.colorScheme.surface,
+                shape = RoundedCornerShape(12.dp),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = stringResource(
+                            R.string.connection_live_view_frame_info,
+                            status.summary.totalBytes,
+                            offsetText
+                        ),
+                        style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                        fontWeight = FontWeight.Medium,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    if (status.summary.headerPreviewHex.isNotEmpty()) {
+                        Text(
+                            text = status.summary.headerPreviewHex,
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontFamily = FontFamily.Monospace
+                            ),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    if (status.filePath.isNotEmpty()) {
+                        Text(
+                            text = stringResource(
+                                R.string.connection_live_view_saved_path,
+                                status.filePath
+                            ),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+        }
+        is LiveViewStatus.Failed -> {
+            val message = status.detail?.takeIf { it.isNotBlank() }
+                ?: stringResource(R.string.connection_live_view_failed)
+            Surface(
+                color = MaterialTheme.colorScheme.errorContainer,
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    text = message,
+                    style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                    color = MaterialTheme.colorScheme.onErrorContainer,
+                    modifier = Modifier.padding(14.dp)
+                )
+            }
+        }
     }
 }
 
@@ -555,7 +648,9 @@ private fun ConnectionActions(
     onRefresh: () -> Unit,
     onDisconnect: () -> Unit,
     onCapture: () -> Unit,
-    onAutofocusChange: (Boolean) -> Unit
+    onAutofocusChange: (Boolean) -> Unit,
+    onToggleLiveView: () -> Unit,
+    onGrabLiveViewFrame: () -> Unit
 ) {
     Column(
         modifier = Modifier.fillMaxWidth(),
@@ -604,20 +699,81 @@ private fun ConnectionActions(
                 }
             }
             is ConnectionState.Connected -> {
-                val isCapturing = state.captureStatus is CaptureStatus.Capturing
+                val isBusy = state.isCameraBusy
                 ShutterControl(
                     captureStatus = state.captureStatus,
                     autofocusEnabled = state.autofocusEnabled,
                     onCapture = onCapture,
-                    onAutofocusChange = onAutofocusChange
+                    onAutofocusChange = onAutofocusChange,
+                    controlsEnabled = !isBusy
                 )
+                if (state.supportsLiveView) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = onToggleLiveView,
+                            enabled = !isBusy,
+                            colors = ButtonDefaults.outlinedButtonColors(
+                                contentColor = if (state.liveViewActive) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.onBackground
+                                }
+                            ),
+                            modifier = Modifier
+                                .weight(1f)
+                                .defaultMinSize(minHeight = 48.dp),
+                            border = BorderStroke(
+                                1.dp,
+                                if (state.liveViewActive) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.outline
+                                }
+                            )
+                        ) {
+                            Text(
+                                text = stringResource(
+                                    if (state.liveViewActive) {
+                                        R.string.connection_live_view_stop
+                                    } else {
+                                        R.string.connection_live_view_start
+                                    }
+                                ),
+                                style = MaterialTheme.typography.labelLarge,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        OutlinedButton(
+                            onClick = onGrabLiveViewFrame,
+                            enabled = state.liveViewActive && !isBusy,
+                            colors = ButtonDefaults.outlinedButtonColors(
+                                contentColor = MaterialTheme.colorScheme.onBackground
+                            ),
+                            modifier = Modifier
+                                .weight(1f)
+                                .defaultMinSize(minHeight = 48.dp),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+                        ) {
+                            Text(
+                                text = stringResource(R.string.connection_live_view_grab_frame),
+                                style = MaterialTheme.typography.labelLarge,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     OutlinedButton(
                         onClick = onRefresh,
-                        enabled = !isCapturing,
+                        enabled = !isBusy,
                         colors = ButtonDefaults.outlinedButtonColors(
                             contentColor = MaterialTheme.colorScheme.onBackground
                         ),

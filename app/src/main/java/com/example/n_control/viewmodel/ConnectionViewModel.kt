@@ -3,14 +3,18 @@ package com.example.n_control.viewmodel
 import android.app.Application
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
+import com.example.n_control.nikon.LiveViewFrameSummary
 import com.example.n_control.nikon.NikonCamera
+import com.example.n_control.nikon.inspectLiveViewFrame
 import com.example.n_control.ptp.DeviceInfo
 import com.example.n_control.ptp.PtpConstants
 import com.example.n_control.ptp.PtpProtocolException
 import com.example.n_control.ptp.PtpSession
 import com.example.n_control.ptp.PtpTransport
 import com.example.n_control.ptp.PtpTransportException
+import com.example.n_control.usb.AndroidLiveViewFrameStore
 import com.example.n_control.usb.AndroidUsbCameraPort
+import com.example.n_control.usb.LiveViewFrameStore
 import com.example.n_control.usb.UsbCameraDevice
 import com.example.n_control.usb.UsbCameraPort
 import com.example.n_control.usb.UsbEvent
@@ -60,6 +64,19 @@ sealed interface CaptureStatus {
 }
 
 /**
+ * Trạng thái thao tác Live View (bật/tắt, lấy khung và lưu kiểm tra header ở T13).
+ */
+sealed interface LiveViewStatus {
+    data object Idle : LiveViewStatus
+    data object Busy : LiveViewStatus
+    data class FrameSaved(
+        val summary: LiveViewFrameSummary,
+        val filePath: String
+    ) : LiveViewStatus
+    data class Failed(val detail: String? = null) : LiveViewStatus
+}
+
+/**
  * Trạng thái kết nối máy ảnh Nikon qua USB hiển thị cho tầng UI.
  */
 sealed interface ConnectionState {
@@ -71,7 +88,9 @@ sealed interface ConnectionState {
         val deviceInfo: DeviceInfo,
         val captureStatus: CaptureStatus = CaptureStatus.Idle,
         val shotCount: Int = 0,
-        val autofocusEnabled: Boolean = true
+        val autofocusEnabled: Boolean = true,
+        val liveViewActive: Boolean = false,
+        val liveViewStatus: LiveViewStatus = LiveViewStatus.Idle
     ) : ConnectionState {
         val cameraTitle: String
             get() {
@@ -100,6 +119,9 @@ sealed interface ConnectionState {
 
         val supportsLiveView: Boolean
             get() = NikonCamera.OPERATION_START_LIVE_VIEW in deviceInfo.operationsSupported
+
+        val isCameraBusy: Boolean
+            get() = captureStatus is CaptureStatus.Capturing || liveViewStatus is LiveViewStatus.Busy
     }
 
     data class Error(
@@ -116,6 +138,7 @@ class ConnectionViewModel(
     private val usbPort: UsbCameraPort,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     mainDispatcher: CoroutineDispatcher = Dispatchers.Main.immediate,
+    private val frameStore: LiveViewFrameStore? = null,
     private val cameraFactory: (PtpTransport) -> NikonCamera = { transport ->
         NikonCamera(PtpSession(transport, ioDispatcher))
     }
@@ -131,6 +154,7 @@ class ConnectionViewModel(
     private var activeCamera: NikonCamera? = null
     private var connectJob: Job? = null
     private var captureJob: Job? = null
+    private var liveViewJob: Job? = null
     private var pendingCloseJob: Job? = null
 
     init {
@@ -166,7 +190,7 @@ class ConnectionViewModel(
      */
     fun setAutofocus(enabled: Boolean) {
         val currentState = _state.value as? ConnectionState.Connected ?: return
-        if (currentState.captureStatus is CaptureStatus.Capturing) return
+        if (currentState.isCameraBusy) return
         if (currentState.autofocusEnabled == enabled) return
         _state.value = currentState.copy(autofocusEnabled = enabled)
     }
@@ -176,7 +200,7 @@ class ConnectionViewModel(
      */
     fun capturePhoto(autofocus: Boolean? = null) {
         val currentState = _state.value as? ConnectionState.Connected ?: return
-        if (currentState.captureStatus is CaptureStatus.Capturing) return
+        if (currentState.isCameraBusy) return
         val camera = activeCamera ?: return
         val generation = connectionGeneration
         val useAf = autofocus ?: currentState.autofocusEnabled
@@ -225,6 +249,97 @@ class ConnectionViewModel(
                         reason = CaptureErrorReason.UNEXPECTED_ERROR,
                         detail = e.message
                     )
+                )
+            }
+        }
+    }
+
+    /**
+     * Bật hoặc tắt chế độ Live View trên máy ảnh đang kết nối.
+     */
+    fun toggleLiveView() {
+        val currentState = _state.value as? ConnectionState.Connected ?: return
+        if (!currentState.supportsLiveView || currentState.isCameraBusy) return
+        val camera = activeCamera ?: return
+        val generation = connectionGeneration
+        val turningOn = !currentState.liveViewActive
+
+        _state.value = currentState.copy(liveViewStatus = LiveViewStatus.Busy)
+        liveViewJob = scope.launch {
+            try {
+                withContext(ioDispatcher) {
+                    if (turningOn) {
+                        camera.startLiveView()
+                    } else {
+                        camera.endLiveView()
+                    }
+                }
+                if (generation != connectionGeneration) return@launch
+                val latest = _state.value as? ConnectionState.Connected ?: return@launch
+                _state.value = latest.copy(
+                    liveViewActive = turningOn,
+                    liveViewStatus = LiveViewStatus.Idle
+                )
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (e: PtpTransportException) {
+                if (generation != connectionGeneration) return@launch
+                teardownConnection()
+                _state.value = ConnectionState.Error(
+                    reason = ConnectionErrorReason.USB_OPEN_FAILED,
+                    detail = e.message
+                )
+            } catch (e: Exception) {
+                if (generation != connectionGeneration) return@launch
+                val latest = _state.value as? ConnectionState.Connected ?: return@launch
+                _state.value = latest.copy(
+                    liveViewActive = camera.isLiveViewActive,
+                    liveViewStatus = LiveViewStatus.Failed(e.message)
+                )
+            }
+        }
+    }
+
+    /**
+     * Lấy một khung Live View raw, phân tích vị trí header/JPEG và lưu ra file để kiểm tra (T13).
+     */
+    fun grabLiveViewFrame() {
+        val currentState = _state.value as? ConnectionState.Connected ?: return
+        if (!currentState.liveViewActive || currentState.isCameraBusy) return
+        val camera = activeCamera ?: return
+        val generation = connectionGeneration
+
+        _state.value = currentState.copy(liveViewStatus = LiveViewStatus.Busy)
+        liveViewJob = scope.launch {
+            try {
+                val (summary, savedPath) = withContext(ioDispatcher) {
+                    val rawFrame = camera.getLiveViewImage()
+                    val frameSummary = inspectLiveViewFrame(rawFrame)
+                    val path = frameStore?.saveFrame(rawFrame).orEmpty()
+                    frameSummary to path
+                }
+                if (generation != connectionGeneration) return@launch
+                val latest = _state.value as? ConnectionState.Connected ?: return@launch
+                _state.value = latest.copy(
+                    liveViewStatus = LiveViewStatus.FrameSaved(
+                        summary = summary,
+                        filePath = savedPath
+                    )
+                )
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (e: PtpTransportException) {
+                if (generation != connectionGeneration) return@launch
+                teardownConnection()
+                _state.value = ConnectionState.Error(
+                    reason = ConnectionErrorReason.USB_OPEN_FAILED,
+                    detail = e.message
+                )
+            } catch (e: Exception) {
+                if (generation != connectionGeneration) return@launch
+                val latest = _state.value as? ConnectionState.Connected ?: return@launch
+                _state.value = latest.copy(
+                    liveViewStatus = LiveViewStatus.Failed(e.message)
                 )
             }
         }
@@ -354,6 +469,8 @@ class ConnectionViewModel(
         connectJob = null
         captureJob?.cancel()
         captureJob = null
+        liveViewJob?.cancel()
+        liveViewJob = null
         activeDeviceId = null
         val cameraToClose = activeCamera
         activeCamera = null
@@ -366,6 +483,9 @@ class ConnectionViewModel(
         pendingCloseJob = closeScope.launch {
             previousClose?.join()
             if (gracefulCloseSession) {
+                if (camera.isLiveViewActive) {
+                    runCatching { camera.endLiveView(timeoutMs = GRACEFUL_CLOSE_TIMEOUT_MS) }
+                }
                 runCatching { camera.closeSession(timeoutMs = GRACEFUL_CLOSE_TIMEOUT_MS) }
             }
             runCatching { camera.close() }
@@ -394,7 +514,8 @@ class ConnectionViewModel(
                         "Unknown ViewModel class: ${modelClass.name}"
                     }
                     return ConnectionViewModel(
-                        usbPort = AndroidUsbCameraPort(application)
+                        usbPort = AndroidUsbCameraPort(application),
+                        frameStore = AndroidLiveViewFrameStore(application)
                     ) as T
                 }
             }

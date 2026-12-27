@@ -39,7 +39,9 @@ class MainActivity : ComponentActivity() {
                     onRefresh = { connectionViewModel.refreshConnection(forceReconnect = true) },
                     onDisconnect = connectionViewModel::disconnect,
                     onCapture = { connectionViewModel.capturePhoto() },
-                    onAutofocusChange = connectionViewModel::setAutofocus
+                    onAutofocusChange = connectionViewModel::setAutofocus,
+                    onToggleLiveView = connectionViewModel::toggleLiveView,
+                    onGrabLiveViewFrame = connectionViewModel::grabLiveViewFrame
                 )
             }
         }

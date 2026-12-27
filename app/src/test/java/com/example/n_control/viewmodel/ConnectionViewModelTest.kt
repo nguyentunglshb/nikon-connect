@@ -379,6 +379,142 @@ class ConnectionViewModelTest {
     }
 
     @Test
+    fun liveViewFlow_togglesAndSavesInspectedFrame() {
+        val deviceInfoPayload = DeviceInfoParserTest.buildDeviceInfoBytes(
+            operations = listOf(
+                PtpConstants.OPERATION_GET_DEVICE_INFO,
+                PtpConstants.OPERATION_OPEN_SESSION,
+                com.example.n_control.nikon.NikonCamera.OPERATION_START_LIVE_VIEW,
+                com.example.n_control.nikon.NikonCamera.OPERATION_END_LIVE_VIEW,
+                com.example.n_control.nikon.NikonCamera.OPERATION_GET_LIVE_VIEW_IMG,
+                com.example.n_control.nikon.NikonCamera.OPERATION_DEVICE_READY
+            )
+        )
+        val rawFrame = ByteArray(64) + byteArrayOf(
+            0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 0xE0.toByte()
+        )
+        val savedFrames = mutableListOf<ByteArray>()
+        val fakeStore = com.example.n_control.usb.LiveViewFrameStore { bytes ->
+            savedFrames.add(bytes)
+            "/sdcard/Android/data/com.example.n_control/files/liveview/zf_liveview_1.bin"
+        }
+
+        val port = FakeUsbCameraPort(
+            initialDevice = zfDevice,
+            permitted = true,
+            transportFactory = {
+                ScriptedTransport(
+                    listOf(
+                        // GetDeviceInfo (txId=0)
+                        encodeContainer(
+                            PtpConstants.CONTAINER_DATA,
+                            PtpConstants.OPERATION_GET_DEVICE_INFO,
+                            0,
+                            deviceInfoPayload
+                        ),
+                        encodeContainer(PtpConstants.CONTAINER_RESPONSE, PtpConstants.RESPONSE_OK, 0),
+                        // OpenSession (txId=0)
+                        encodeContainer(PtpConstants.CONTAINER_RESPONSE, PtpConstants.RESPONSE_OK, 0),
+                        // StartLiveView (txId=1) + DeviceReady (txId=2)
+                        encodeContainer(PtpConstants.CONTAINER_RESPONSE, PtpConstants.RESPONSE_OK, 1),
+                        encodeContainer(PtpConstants.CONTAINER_RESPONSE, PtpConstants.RESPONSE_OK, 2),
+                        // GetLiveViewImg (txId=3)
+                        encodeContainer(
+                            PtpConstants.CONTAINER_DATA,
+                            com.example.n_control.nikon.NikonCamera.OPERATION_GET_LIVE_VIEW_IMG,
+                            3,
+                            rawFrame
+                        ),
+                        encodeContainer(PtpConstants.CONTAINER_RESPONSE, PtpConstants.RESPONSE_OK, 3),
+                        // EndLiveView (txId=4)
+                        encodeContainer(PtpConstants.CONTAINER_RESPONSE, PtpConstants.RESPONSE_OK, 4)
+                    )
+                )
+            }
+        )
+        val viewModel = ConnectionViewModel(
+            usbPort = port,
+            ioDispatcher = Dispatchers.Unconfined,
+            mainDispatcher = Dispatchers.Unconfined,
+            frameStore = fakeStore
+        )
+
+        viewModel.toggleLiveView()
+        var state = viewModel.state.value as ConnectionState.Connected
+        assertTrue(state.liveViewActive)
+
+        viewModel.grabLiveViewFrame()
+        state = viewModel.state.value as ConnectionState.Connected
+        val saved = state.liveViewStatus as LiveViewStatus.FrameSaved
+        assertEquals(68, saved.summary.totalBytes)
+        assertEquals(64, saved.summary.jpegStartOffset)
+        assertEquals(1, savedFrames.size)
+        assertTrue(saved.filePath.endsWith("zf_liveview_1.bin"))
+
+        viewModel.toggleLiveView()
+        state = viewModel.state.value as ConnectionState.Connected
+        assertEquals(false, state.liveViewActive)
+    }
+
+    @Test
+    fun disconnectWhileLiveViewActive_endsLiveViewBeforeClosingSession() {
+        val deviceInfoPayload = DeviceInfoParserTest.buildDeviceInfoBytes(
+            operations = listOf(
+                PtpConstants.OPERATION_GET_DEVICE_INFO,
+                PtpConstants.OPERATION_OPEN_SESSION,
+                com.example.n_control.nikon.NikonCamera.OPERATION_START_LIVE_VIEW,
+                com.example.n_control.nikon.NikonCamera.OPERATION_END_LIVE_VIEW,
+                com.example.n_control.nikon.NikonCamera.OPERATION_DEVICE_READY
+            )
+        )
+        val port = FakeUsbCameraPort(
+            initialDevice = zfDevice,
+            permitted = true,
+            transportFactory = {
+                ScriptedTransport(
+                    listOf(
+                        encodeContainer(
+                            PtpConstants.CONTAINER_DATA,
+                            PtpConstants.OPERATION_GET_DEVICE_INFO,
+                            0,
+                            deviceInfoPayload
+                        ),
+                        encodeContainer(PtpConstants.CONTAINER_RESPONSE, PtpConstants.RESPONSE_OK, 0),
+                        encodeContainer(PtpConstants.CONTAINER_RESPONSE, PtpConstants.RESPONSE_OK, 0),
+                        // StartLiveView (txId=1) + DeviceReady (txId=2)
+                        encodeContainer(PtpConstants.CONTAINER_RESPONSE, PtpConstants.RESPONSE_OK, 1),
+                        encodeContainer(PtpConstants.CONTAINER_RESPONSE, PtpConstants.RESPONSE_OK, 2),
+                        // EndLiveView (txId=3) + CloseSession (txId=4)
+                        encodeContainer(PtpConstants.CONTAINER_RESPONSE, PtpConstants.RESPONSE_OK, 3),
+                        encodeContainer(PtpConstants.CONTAINER_RESPONSE, PtpConstants.RESPONSE_OK, 4)
+                    )
+                )
+            }
+        )
+        val viewModel = createViewModel(port)
+        viewModel.toggleLiveView()
+        assertTrue((viewModel.state.value as ConnectionState.Connected).liveViewActive)
+
+        viewModel.disconnect()
+
+        assertEquals(ConnectionState.Disconnected, viewModel.state.value)
+        val opCodes = port.openedTransports.single().writtenPackets.map { packet ->
+            (packet[6].toInt() and 0xFF) or ((packet[7].toInt() and 0xFF) shl 8)
+        }
+        assertEquals(
+            listOf(
+                PtpConstants.OPERATION_GET_DEVICE_INFO,
+                PtpConstants.OPERATION_OPEN_SESSION,
+                com.example.n_control.nikon.NikonCamera.OPERATION_START_LIVE_VIEW,
+                com.example.n_control.nikon.NikonCamera.OPERATION_DEVICE_READY,
+                com.example.n_control.nikon.NikonCamera.OPERATION_END_LIVE_VIEW,
+                PtpConstants.OPERATION_CLOSE_SESSION
+            ),
+            opCodes
+        )
+    }
+
+    @Test
     fun disconnect_closesActiveTransportAndReturnsToDisconnected() {
         val port = FakeUsbCameraPort(initialDevice = zfDevice, permitted = true)
         val viewModel = createViewModel(port)

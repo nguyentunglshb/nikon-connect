@@ -238,6 +238,85 @@ class NikonCameraTest {
     }
 
     @Test
+    fun liveViewLifecycle_startsGrabsFrameWithBusyRetryAndEnds() = runBlocking {
+        val rawFrame = ByteArray(384) + byteArrayOf(
+            0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 0xE0.toByte()
+        )
+        val transport = QueueTransport().apply {
+            // OpenSession (txId = 0)
+            enqueue(encodeContainer(PtpConstants.CONTAINER_RESPONSE, PtpConstants.RESPONSE_OK, 0))
+            // StartLiveView (txId = 1)
+            enqueue(encodeContainer(PtpConstants.CONTAINER_RESPONSE, PtpConstants.RESPONSE_OK, 1))
+            // DeviceReady (txId = 2)
+            enqueue(encodeContainer(PtpConstants.CONTAINER_RESPONSE, PtpConstants.RESPONSE_OK, 2))
+            // GetLiveViewImg #1 -> DeviceBusy (txId = 3)
+            enqueue(
+                encodeContainer(
+                    PtpConstants.CONTAINER_RESPONSE,
+                    PtpConstants.RESPONSE_DEVICE_BUSY,
+                    3
+                )
+            )
+            // GetLiveViewImg #2 -> Data + OK (txId = 4)
+            enqueue(
+                encodeContainer(
+                    PtpConstants.CONTAINER_DATA,
+                    NikonCamera.OPERATION_GET_LIVE_VIEW_IMG,
+                    4,
+                    rawFrame
+                )
+            )
+            enqueue(encodeContainer(PtpConstants.CONTAINER_RESPONSE, PtpConstants.RESPONSE_OK, 4))
+            // EndLiveView (txId = 5)
+            enqueue(encodeContainer(PtpConstants.CONTAINER_RESPONSE, PtpConstants.RESPONSE_OK, 5))
+        }
+        var retries = 0
+        val camera = NikonCamera(
+            session = PtpSession(transport, ioDispatcher = Dispatchers.Unconfined),
+            delayFn = { retries++ }
+        )
+
+        camera.startLiveView()
+        assertTrue(camera.isLiveViewActive)
+
+        val frame = camera.getLiveViewImage()
+        assertEquals(rawFrame.size, frame.size)
+        assertEquals(1, retries)
+
+        camera.endLiveView()
+        assertEquals(false, camera.isLiveViewActive)
+        assertEquals(NikonCamera.OPERATION_START_LIVE_VIEW, readU16(transport.written[1], 6))
+        assertEquals(NikonCamera.OPERATION_GET_LIVE_VIEW_IMG, readU16(transport.written[3], 6))
+        assertEquals(NikonCamera.OPERATION_END_LIVE_VIEW, readU16(transport.written[5], 6))
+    }
+
+    @Test
+    fun getLiveViewImage_throwsDeviceBusyAfterMaxRetries() {
+        val transport = QueueTransport().apply {
+            repeat(3) { tx ->
+                enqueue(
+                    encodeContainer(
+                        PtpConstants.CONTAINER_RESPONSE,
+                        PtpConstants.RESPONSE_DEVICE_BUSY,
+                        tx
+                    )
+                )
+            }
+        }
+        var retries = 0
+        val camera = NikonCamera(
+            session = PtpSession(transport, ioDispatcher = Dispatchers.Unconfined),
+            delayFn = { retries++ }
+        )
+
+        val error = assertThrows(PtpProtocolException::class.java) {
+            runBlocking { camera.getLiveViewImage(maxBusyRetries = 2, retryDelayMs = 10) }
+        }
+        assertEquals(PtpConstants.RESPONSE_DEVICE_BUSY, error.responseCode)
+        assertEquals(2, retries)
+    }
+
+    @Test
     fun waitUntilReady_throwsDeviceBusyOnTimeout() {
         val fakeTime = kotlin.time.TestTimeSource()
         val transport = QueueTransport().apply {

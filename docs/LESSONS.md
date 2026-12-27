@@ -17,3 +17,8 @@ Bài nào kiểm tra tự động được thì thêm vào `.agents/hooks/check.
 - Lỗi: Lần gọi `OpenSession` thứ hai sau `CloseSession` vẫn dùng chung `okCodes` chứa `0x201E`, khiến phiên không thực sự mở mới nhưng vẫn đánh dấu `isSessionOpen = true`.
 - Nguyên nhân: Dùng lại bộ `okCodes` khoan dung của lần thử đầu cho lần retry sau khi đã đóng phiên cũ.
 - Quy tắc: Lần retry `OpenSession` sau `CloseSession` chỉ chấp nhận `RESPONSE_OK` (`0x2001`), đặt `isSessionOpen = false` đầu `openSession()` và có unit test cho ca retry thất bại.
+
+### 2026-12-28 Khóa tương tranh hai chiều cho các tác vụ máy ảnh trong ViewModel
+- Lỗi: `toggleLiveView`/`grabLiveViewFrame` chặn khi đang `Capturing`, nhưng `capturePhoto`/`setAutofocus` và `ShutterControl` không chặn khi `LiveViewStatus.Busy`.
+- Nguyên nhân: Kiểm tra trạng thái bận rời rạc từng hàm thay vì dùng điều kiện `isCameraBusy` thống nhất cho cả ViewModel lẫn UI.
+- Quy tắc: Dùng một thuộc tính chung `isCameraBusy` để khóa hai chiều mọi lệnh điều khiển máy ảnh trên cả ViewModel và UI.
