@@ -172,6 +172,67 @@ class ConnectionViewModelTest {
     }
 
     @Test
+    fun refreshConnectionWithForceReconnect_closesOldAndOpensNewTransport() {
+        val port = FakeUsbCameraPort(initialDevice = zfDevice, permitted = true)
+        val viewModel = createViewModel(port)
+        assertTrue(viewModel.state.value is ConnectionState.Connected)
+        assertEquals(1, port.openedTransports.size)
+
+        viewModel.refreshConnection(forceReconnect = true)
+
+        assertTrue(viewModel.state.value is ConnectionState.Connected)
+        assertEquals(2, port.openedTransports.size)
+        assertTrue(port.openedTransports[0].closed)
+        assertEquals(false, port.openedTransports[1].closed)
+    }
+
+    @Test
+    fun connectedState_formatsCameraTitleAndLiveViewSupport() {
+        val withLiveView = ConnectionState.Connected(
+            deviceName = "/dev/bus/usb/001/002",
+            deviceInfo = com.example.n_control.ptp.DeviceInfoParser.parse(
+                DeviceInfoParserTest.buildDeviceInfoBytes(
+                    operations = listOf(0x1001, 0x9201),
+                    manufacturer = "Nikon Corporation",
+                    model = "Zf",
+                    deviceVersion = "V2.00",
+                    serialNumber = "3001234"
+                )
+            )
+        )
+        assertEquals("Nikon Zf", withLiveView.cameraTitle)
+        assertEquals("V2.00", withLiveView.firmwareVersion)
+        assertEquals("3001234", withLiveView.serialNumber)
+        assertTrue(withLiveView.supportsLiveView)
+
+        val prefixedModel = ConnectionState.Connected(
+            deviceName = "/dev/bus/usb/001/002",
+            deviceInfo = com.example.n_control.ptp.DeviceInfoParser.parse(
+                DeviceInfoParserTest.buildDeviceInfoBytes(
+                    operations = listOf(0x1001),
+                    manufacturer = "Nikon Corporation",
+                    model = "Nikon Zf",
+                    deviceVersion = "V2.00",
+                    serialNumber = ""
+                )
+            )
+        )
+        assertEquals("Nikon Zf", prefixedModel.cameraTitle)
+        assertEquals(false, prefixedModel.supportsLiveView)
+
+        val blankModel = ConnectionState.Connected(
+            deviceName = "USB Camera",
+            deviceInfo = com.example.n_control.ptp.DeviceInfoParser.parse(
+                DeviceInfoParserTest.buildDeviceInfoBytes(
+                    manufacturer = "",
+                    model = ""
+                )
+            )
+        )
+        assertEquals("USB Camera", blankModel.cameraTitle)
+    }
+
+    @Test
     fun permissionDeniedAfterDetach_keepsDisconnectedState() {
         val port = FakeUsbCameraPort(initialDevice = zfDevice, permitted = false)
         val viewModel = createViewModel(port)

@@ -1,0 +1,53 @@
+<resources>
+    <string name="app_name">N-Control</string>
+
+    <!-- Top bar & status badges -->
+    <string name="connection_status_disconnected">Chưa kết nối</string>
+    <string name="connection_status_waiting_permission">Cần quyền USB</string>
+    <string name="connection_status_connecting">Đang kết nối</string>
+    <string name="connection_status_connected">Đã kết nối</string>
+    <string name="connection_status_error">Lỗi kết nối</string>
+
+    <!-- Disconnected state -->
+    <string name="connection_disconnected_title">Kết nối máy ảnh Nikon</string>
+    <string name="connection_disconnected_body">Cắm cáp USB-C truyền dữ liệu giữa điện thoại và máy ảnh để đọc thông tin máy và điều khiển.</string>
+    <string name="connection_checklist_cable">Dùng cáp USB-C có truyền dữ liệu (không phải cáp chỉ sạc).</string>
+    <string name="connection_checklist_power">Bật nguồn máy ảnh và đảm bảo máy không ở chế độ ngủ.</string>
+    <string name="connection_checklist_usb_mode">Trên Nikon Zf, vào Network menu &gt; USB và chọn MTP/PTP.</string>
+
+    <!-- Waiting permission state -->
+    <string name="connection_permission_title">Cấp quyền truy cập USB</string>
+    <string name="connection_permission_body">Xác nhận hộp thoại quyền USB của Android cho %1$s để tiếp tục.</string>
+
+    <!-- Connecting state -->
+    <string name="connection_connecting_title">Đang kết nối tới %1$s</string>
+    <string name="connection_connecting_body">Đang mở kênh USB PTP và đọc thông tin từ máy ảnh…</string>
+
+    <!-- Connected state -->
+    <string name="connection_label_firmware">Firmware</string>
+    <string name="connection_label_serial">Số sê-ri</string>
+    <string name="connection_label_live_view">Live View</string>
+    <string name="connection_live_view_supported">Hỗ trợ</string>
+    <string name="connection_live_view_unavailable">Chưa thấy</string>
+    <string name="connection_value_unknown">—</string>
+
+    <!-- Error states -->
+    <string name="connection_error_permission_title">Chưa được cấp quyền USB</string>
+    <string name="connection_error_permission_recovery">Chạm Thử lại và chọn cho phép truy cập USB trên hộp thoại Android để N-Control giao tiếp với máy ảnh.</string>
+
+    <string name="connection_error_usb_open_title">Không mở được kết nối USB</string>
+    <string name="connection_error_usb_open_recovery">Rút cáp rồi cắm lại, đóng các app máy ảnh khác đang giữ cổng USB và kiểm tra chế độ USB là MTP/PTP.</string>
+
+    <string name="connection_error_protocol_title">Máy ảnh phản hồi không hợp lệ</string>
+    <string name="connection_error_protocol_recovery">Đánh thức máy ảnh, đảm bảo máy không bị khóa ở menu rồi chạm Thử lại.</string>
+
+    <string name="connection_error_unexpected_title">Lỗi kết nối không mong muốn</string>
+    <string name="connection_error_unexpected_recovery">Rút và cắm lại cáp USB rồi chạm Thử lại.</string>
+
+    <!-- Actions -->
+    <string name="connection_action_scan">Kiểm tra lại</string>
+    <string name="connection_action_request_permission">Yêu cầu lại quyền</string>
+    <string name="connection_action_retry">Thử lại</string>
+    <string name="connection_action_refresh">Làm mới</string>
+    <string name="connection_action_disconnect">Ngắt kết nối</string>
+</resources>

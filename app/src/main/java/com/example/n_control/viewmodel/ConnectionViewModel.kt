@@ -46,7 +46,35 @@ sealed interface ConnectionState {
     data class Connected(
         val deviceName: String,
         val deviceInfo: DeviceInfo
-    ) : ConnectionState
+    ) : ConnectionState {
+        val cameraTitle: String
+            get() {
+                val model = deviceInfo.model.trim()
+                val manufacturer = deviceInfo.manufacturer.trim()
+                return when {
+                    model.isNotEmpty() && manufacturer.isNotEmpty() &&
+                        !model.startsWith(manufacturer, ignoreCase = true) -> {
+                        val shortBrand = manufacturer.substringBefore(' ')
+                        if (model.startsWith(shortBrand, ignoreCase = true)) {
+                            model
+                        } else {
+                            "$shortBrand $model"
+                        }
+                    }
+                    model.isNotEmpty() -> model
+                    else -> deviceName
+                }
+            }
+
+        val firmwareVersion: String
+            get() = deviceInfo.deviceVersion.trim()
+
+        val serialNumber: String
+            get() = deviceInfo.serialNumber.trim()
+
+        val supportsLiveView: Boolean
+            get() = NikonCamera.OPERATION_START_LIVE_VIEW in deviceInfo.operationsSupported
+    }
 
     data class Error(
         val reason: ConnectionErrorReason,
@@ -85,16 +113,17 @@ class ConnectionViewModel(
 
     /**
      * Quét lại máy ảnh Nikon đang cắm và xin quyền hoặc kết nối nếu có.
-     * Activity cũng gọi hàm này trong `onNewIntent` khi nhận `ACTION_USB_DEVICE_ATTACHED`.
+     * - `forceReconnect = false`: dùng cho sự kiện tự động (`init`, `onNewIntent`), bỏ qua nếu thiết bị đang kết nối.
+     * - `forceReconnect = true`: dùng cho hành động chủ động của người dùng (nút Làm mới / Thử lại).
      */
-    fun refreshConnection() {
+    fun refreshConnection(forceReconnect: Boolean = false) {
         val device = usbPort.findNikonCamera()
         if (device == null) {
             teardownConnection()
             _state.value = ConnectionState.Disconnected
             return
         }
-        handleDeviceAvailable(device)
+        handleDeviceAvailable(device, forceReconnect = forceReconnect)
     }
 
     /**
@@ -120,8 +149,12 @@ class ConnectionViewModel(
         }
     }
 
-    private fun handleDeviceAvailable(device: UsbCameraDevice) {
-        if (activeDeviceId == device.deviceId &&
+    private fun handleDeviceAvailable(
+        device: UsbCameraDevice,
+        forceReconnect: Boolean = false
+    ) {
+        if (!forceReconnect &&
+            activeDeviceId == device.deviceId &&
             (_state.value is ConnectionState.Connected || _state.value is ConnectionState.Connecting)
         ) {
             return

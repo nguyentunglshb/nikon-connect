@@ -28,4 +28,9 @@ class NikonCamera(
     override fun close() {
         session.close()
     }
+
+    companion object {
+        // Nguồn: libgphoto2 camlibs/ptp2/ptp.h (PTP_OC_NIKON_StartLiveView)
+        const val OPERATION_START_LIVE_VIEW: Int = 0x9201
+    }
 }

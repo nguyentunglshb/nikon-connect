@@ -1,3 +1,53 @@
 <resources>
     <string name="app_name">N-Control</string>
+
+    <!-- Top bar & status badges -->
+    <string name="connection_status_disconnected">Not connected</string>
+    <string name="connection_status_waiting_permission">USB permission required</string>
+    <string name="connection_status_connecting">Connecting</string>
+    <string name="connection_status_connected">Connected</string>
+    <string name="connection_status_error">Connection issue</string>
+
+    <!-- Disconnected state -->
+    <string name="connection_disconnected_title">Connect your Nikon camera</string>
+    <string name="connection_disconnected_body">Plug in your camera with a USB-C data cable to inspect device info and start controlling.</string>
+    <string name="connection_checklist_cable">Use a USB-C cable that supports data transfer (not charge-only).</string>
+    <string name="connection_checklist_power">Turn the camera power on and keep it awake.</string>
+    <string name="connection_checklist_usb_mode">On Nikon Zf, set Network menu &gt; USB to MTP/PTP.</string>
+
+    <!-- Waiting permission state -->
+    <string name="connection_permission_title">Allow USB access</string>
+    <string name="connection_permission_body">Confirm the Android USB permission dialog for %1$s to continue.</string>
+
+    <!-- Connecting state -->
+    <string name="connection_connecting_title">Connecting to %1$s</string>
+    <string name="connection_connecting_body">Opening the USB PTP channel and reading camera information…</string>
+
+    <!-- Connected state -->
+    <string name="connection_label_firmware">Firmware</string>
+    <string name="connection_label_serial">Serial</string>
+    <string name="connection_label_live_view">Live View</string>
+    <string name="connection_live_view_supported">Supported</string>
+    <string name="connection_live_view_unavailable">Not reported</string>
+    <string name="connection_value_unknown">—</string>
+
+    <!-- Error states -->
+    <string name="connection_error_permission_title">USB permission denied</string>
+    <string name="connection_error_permission_recovery">Tap Retry and allow USB access in the Android prompt so N-Control can talk to your camera.</string>
+
+    <string name="connection_error_usb_open_title">Could not open USB connection</string>
+    <string name="connection_error_usb_open_recovery">Unplug and reconnect the USB cable, close any other camera apps, and verify USB mode is MTP/PTP.</string>
+
+    <string name="connection_error_protocol_title">Camera did not respond cleanly</string>
+    <string name="connection_error_protocol_recovery">Wake the camera, make sure no menu or playback lock is blocking PTP, then tap Retry.</string>
+
+    <string name="connection_error_unexpected_title">Unexpected connection error</string>
+    <string name="connection_error_unexpected_recovery">Reconnect the USB cable and tap Retry.</string>
+
+    <!-- Actions -->
+    <string name="connection_action_scan">Check connection</string>
+    <string name="connection_action_request_permission">Request permission again</string>
+    <string name="connection_action_retry">Retry</string>
+    <string name="connection_action_refresh">Refresh</string>
+    <string name="connection_action_disconnect">Disconnect</string>
 </resources>
