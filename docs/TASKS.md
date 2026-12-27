@@ -9,7 +9,7 @@
 
 ## M1. Kết nối
 - [x] T04 Interface `PtpTransport` và `AndroidUsbTransport` (tách từ NikonPtp.kt, nếu đã có).
-- [ ] T05 `PtpSession`: đóng gói lệnh/phản hồi. Xong khi: unit test với transport giả đạt (gồm gói bị chia nhỏ và gói rỗng).
+- [x] T05 `PtpSession`: đóng gói lệnh/phản hồi. Xong khi: unit test với transport giả đạt (gồm gói bị chia nhỏ và gói rỗng).
 - [ ] T06 Đọc `DeviceInfo`. Xong khi: unit test đạt.
 - [ ] T07 Quyền USB, cắm/rút cáp, trạng thái kết nối trong ViewModel.
 - [ ] T08 Màn hình kết nối (`/impeccable shape` trước).
