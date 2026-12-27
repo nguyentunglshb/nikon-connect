@@ -14,6 +14,9 @@ object PtpConstants {
     const val CONTAINER_RESPONSE: Int = 0x0003
     const val CONTAINER_EVENT: Int = 0x0004
 
+    // Standard operation codes — libgphoto2 camlibs/ptp2/ptp.h (PTP_OC_*)
+    const val OPERATION_GET_DEVICE_INFO: Int = 0x1001
+
     // Standard response codes — libgphoto2 camlibs/ptp2/ptp.h (PTP_RC_*)
     const val RESPONSE_OK: Int = 0x2001
     const val RESPONSE_GENERAL_ERROR: Int = 0x2002
