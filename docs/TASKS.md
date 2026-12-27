@@ -18,7 +18,7 @@
 ## M2. Chụp
 - [x] T10 Mở/đóng session, xử lý lỗi "đã mở".
 - [ ] T11 (Zf) Chụp một tấm, chờ máy sẵn sàng.
-- [ ] T12 Nút chụp và phản hồi trạng thái.
+- [x] T12 Nút chụp và phản hồi trạng thái.
 
 ## M3. Live view
 - [ ] T13 (Zf) Bật/tắt live view, lấy một khung và lưu để xem header.

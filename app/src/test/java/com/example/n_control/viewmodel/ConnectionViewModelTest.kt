@@ -161,6 +161,224 @@ class ConnectionViewModelTest {
     }
 
     @Test
+    fun capturePhoto_updatesStatusToSucceededWhenReady() {
+        val payload = DeviceInfoParserTest.buildDeviceInfoBytes(
+            operations = listOf(
+                PtpConstants.OPERATION_GET_DEVICE_INFO,
+                PtpConstants.OPERATION_OPEN_SESSION,
+                com.example.n_control.nikon.NikonCamera.OPERATION_INITIATE_CAPTURE_REC_IN_MEDIA,
+                com.example.n_control.nikon.NikonCamera.OPERATION_DEVICE_READY
+            )
+        )
+        val port = FakeUsbCameraPort(
+            initialDevice = zfDevice,
+            permitted = true,
+            transportFactory = {
+                ScriptedTransport(
+                    listOf(
+                        // GetDeviceInfo (txId=0)
+                        encodeContainer(
+                            PtpConstants.CONTAINER_DATA,
+                            PtpConstants.OPERATION_GET_DEVICE_INFO,
+                            0,
+                            payload
+                        ),
+                        encodeContainer(PtpConstants.CONTAINER_RESPONSE, PtpConstants.RESPONSE_OK, 0),
+                        // OpenSession (txId=0)
+                        encodeContainer(PtpConstants.CONTAINER_RESPONSE, PtpConstants.RESPONSE_OK, 0),
+                        // Capture (txId=1)
+                        encodeContainer(PtpConstants.CONTAINER_RESPONSE, PtpConstants.RESPONSE_OK, 1),
+                        // DeviceReady (txId=2)
+                        encodeContainer(PtpConstants.CONTAINER_RESPONSE, PtpConstants.RESPONSE_OK, 2)
+                    )
+                )
+            }
+        )
+        val viewModel = createViewModel(port)
+        assertTrue(viewModel.state.value is ConnectionState.Connected)
+
+        viewModel.capturePhoto()
+
+        val state = viewModel.state.value as ConnectionState.Connected
+        assertEquals(CaptureStatus.Succeeded(shotCount = 1), state.captureStatus)
+        assertEquals(1, state.shotCount)
+    }
+
+    @Test
+    fun setAutofocusFalse_usesNoAfParamOnCaptureAndIncrementsShotCount() {
+        val payload = DeviceInfoParserTest.buildDeviceInfoBytes(
+            operations = listOf(
+                PtpConstants.OPERATION_GET_DEVICE_INFO,
+                PtpConstants.OPERATION_OPEN_SESSION,
+                com.example.n_control.nikon.NikonCamera.OPERATION_INITIATE_CAPTURE_REC_IN_MEDIA,
+                com.example.n_control.nikon.NikonCamera.OPERATION_DEVICE_READY
+            )
+        )
+        val port = FakeUsbCameraPort(
+            initialDevice = zfDevice,
+            permitted = true,
+            transportFactory = {
+                ScriptedTransport(
+                    listOf(
+                        encodeContainer(
+                            PtpConstants.CONTAINER_DATA,
+                            PtpConstants.OPERATION_GET_DEVICE_INFO,
+                            0,
+                            payload
+                        ),
+                        encodeContainer(PtpConstants.CONTAINER_RESPONSE, PtpConstants.RESPONSE_OK, 0),
+                        encodeContainer(PtpConstants.CONTAINER_RESPONSE, PtpConstants.RESPONSE_OK, 0),
+                        // Capture #1 (txId=1) + DeviceReady (txId=2)
+                        encodeContainer(PtpConstants.CONTAINER_RESPONSE, PtpConstants.RESPONSE_OK, 1),
+                        encodeContainer(PtpConstants.CONTAINER_RESPONSE, PtpConstants.RESPONSE_OK, 2),
+                        // Capture #2 (txId=3) + DeviceReady (txId=4)
+                        encodeContainer(PtpConstants.CONTAINER_RESPONSE, PtpConstants.RESPONSE_OK, 3),
+                        encodeContainer(PtpConstants.CONTAINER_RESPONSE, PtpConstants.RESPONSE_OK, 4)
+                    )
+                )
+            }
+        )
+        val viewModel = createViewModel(port)
+        viewModel.setAutofocus(false)
+
+        viewModel.capturePhoto()
+        viewModel.capturePhoto()
+
+        val state = viewModel.state.value as ConnectionState.Connected
+        assertEquals(false, state.autofocusEnabled)
+        assertEquals(2, state.shotCount)
+        assertEquals(CaptureStatus.Succeeded(shotCount = 2), state.captureStatus)
+
+        val capturePacket = port.openedTransports.single().writtenPackets[2]
+        val afParam = (capturePacket[12].toInt() and 0xFF) or
+            ((capturePacket[13].toInt() and 0xFF) shl 8) or
+            ((capturePacket[14].toInt() and 0xFF) shl 16) or
+            ((capturePacket[15].toInt() and 0xFF) shl 24)
+        assertEquals(com.example.n_control.nikon.NikonCamera.CAPTURE_AF_DISABLED, afParam)
+    }
+
+    @Test
+    fun capturePhoto_setsFailedStatusOnProtocolErrorWithoutDisconnecting() {
+        val payload = DeviceInfoParserTest.buildDeviceInfoBytes(
+            operations = listOf(
+                PtpConstants.OPERATION_GET_DEVICE_INFO,
+                PtpConstants.OPERATION_OPEN_SESSION,
+                com.example.n_control.nikon.NikonCamera.OPERATION_INITIATE_CAPTURE_REC_IN_MEDIA
+            )
+        )
+        val port = FakeUsbCameraPort(
+            initialDevice = zfDevice,
+            permitted = true,
+            transportFactory = {
+                ScriptedTransport(
+                    listOf(
+                        encodeContainer(
+                            PtpConstants.CONTAINER_DATA,
+                            PtpConstants.OPERATION_GET_DEVICE_INFO,
+                            0,
+                            payload
+                        ),
+                        encodeContainer(PtpConstants.CONTAINER_RESPONSE, PtpConstants.RESPONSE_OK, 0),
+                        encodeContainer(PtpConstants.CONTAINER_RESPONSE, PtpConstants.RESPONSE_OK, 0),
+                        // Máy báo lỗi (ví dụ OutOfFocus / GeneralError)
+                        encodeContainer(
+                            PtpConstants.CONTAINER_RESPONSE,
+                            PtpConstants.RESPONSE_GENERAL_ERROR,
+                            1
+                        )
+                    )
+                )
+            }
+        )
+        val viewModel = createViewModel(port)
+
+        viewModel.capturePhoto()
+
+        val state = viewModel.state.value as ConnectionState.Connected
+        val failed = state.captureStatus as CaptureStatus.Failed
+        assertEquals(CaptureErrorReason.PROTOCOL_ERROR, failed.reason)
+        assertEquals(0, state.shotCount)
+    }
+
+    @Test
+    fun capturePhoto_mapsDeviceBusyResponseToDeviceBusyReason() {
+        val payload = DeviceInfoParserTest.buildDeviceInfoBytes(
+            operations = listOf(
+                PtpConstants.OPERATION_GET_DEVICE_INFO,
+                PtpConstants.OPERATION_OPEN_SESSION,
+                com.example.n_control.nikon.NikonCamera.OPERATION_INITIATE_CAPTURE_REC_IN_MEDIA
+            )
+        )
+        val port = FakeUsbCameraPort(
+            initialDevice = zfDevice,
+            permitted = true,
+            transportFactory = {
+                ScriptedTransport(
+                    listOf(
+                        encodeContainer(
+                            PtpConstants.CONTAINER_DATA,
+                            PtpConstants.OPERATION_GET_DEVICE_INFO,
+                            0,
+                            payload
+                        ),
+                        encodeContainer(PtpConstants.CONTAINER_RESPONSE, PtpConstants.RESPONSE_OK, 0),
+                        encodeContainer(PtpConstants.CONTAINER_RESPONSE, PtpConstants.RESPONSE_OK, 0),
+                        encodeContainer(
+                            PtpConstants.CONTAINER_RESPONSE,
+                            PtpConstants.RESPONSE_DEVICE_BUSY,
+                            1
+                        )
+                    )
+                )
+            }
+        )
+        val viewModel = createViewModel(port)
+
+        viewModel.capturePhoto()
+
+        val state = viewModel.state.value as ConnectionState.Connected
+        val failed = state.captureStatus as CaptureStatus.Failed
+        assertEquals(CaptureErrorReason.DEVICE_BUSY, failed.reason)
+    }
+
+    @Test
+    fun capturePhoto_transportFailureTransitionsToUsbOpenFailedAndClosesTransport() {
+        val payload = DeviceInfoParserTest.buildDeviceInfoBytes(
+            operations = listOf(
+                PtpConstants.OPERATION_GET_DEVICE_INFO,
+                PtpConstants.OPERATION_OPEN_SESSION,
+                com.example.n_control.nikon.NikonCamera.OPERATION_INITIATE_CAPTURE_REC_IN_MEDIA
+            )
+        )
+        // Chỉ có đủ dữ liệu cho GetDeviceInfo và OpenSession -> lệnh capture sẽ đọc thiếu và ném PtpTransportException
+        val port = FakeUsbCameraPort(
+            initialDevice = zfDevice,
+            permitted = true,
+            transportFactory = {
+                ScriptedTransport(
+                    listOf(
+                        encodeContainer(
+                            PtpConstants.CONTAINER_DATA,
+                            PtpConstants.OPERATION_GET_DEVICE_INFO,
+                            0,
+                            payload
+                        ),
+                        encodeContainer(PtpConstants.CONTAINER_RESPONSE, PtpConstants.RESPONSE_OK, 0),
+                        encodeContainer(PtpConstants.CONTAINER_RESPONSE, PtpConstants.RESPONSE_OK, 0)
+                    )
+                )
+            }
+        )
+        val viewModel = createViewModel(port)
+
+        viewModel.capturePhoto()
+
+        val state = viewModel.state.value as ConnectionState.Error
+        assertEquals(ConnectionErrorReason.USB_OPEN_FAILED, state.reason)
+        assertTrue(port.openedTransports.single().closed)
+    }
+
+    @Test
     fun disconnect_closesActiveTransportAndReturnsToDisconnected() {
         val port = FakeUsbCameraPort(initialDevice = zfDevice, permitted = true)
         val viewModel = createViewModel(port)

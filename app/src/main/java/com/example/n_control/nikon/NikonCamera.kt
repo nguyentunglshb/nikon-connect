@@ -6,14 +6,22 @@ import com.example.n_control.ptp.PtpConstants
 import com.example.n_control.ptp.PtpProtocolException
 import com.example.n_control.ptp.PtpSession
 import com.example.n_control.ptp.PtpTransport
+import kotlinx.coroutines.delay
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.TimeSource
 
 /**
  * Lớp điều khiển máy ảnh Nikon ở tầng giao thức (thuần Kotlin, không import `android.*`).
  * Mọi lệnh PTP đều đi qua [PtpSession].
  */
 class NikonCamera(
-    private val session: PtpSession
+    private val session: PtpSession,
+    private val delayFn: suspend (Long) -> Unit = { delay(it) },
+    private val timeSource: TimeSource = TimeSource.Monotonic
 ) : AutoCloseable {
+
+    @Volatile
+    private var supportedOperations: Set<Int>? = null
 
     val isSessionOpen: Boolean
         get() = session.isSessionOpen
@@ -26,7 +34,9 @@ class NikonCamera(
         val response = session.execute(PtpConstants.OPERATION_GET_DEVICE_INFO)
         val payload = response.data
             ?: throw PtpProtocolException("GetDeviceInfo không trả về dữ liệu")
-        return DeviceInfoParser.parse(payload)
+        return DeviceInfoParser.parse(payload).also { info ->
+            supportedOperations = info.operationsSupported
+        }
     }
 
     /**
@@ -43,12 +53,100 @@ class NikonCamera(
         session.closeSession(timeoutMs = timeoutMs)
     }
 
+    /**
+     * Chụp một tấm ảnh lưu vào thẻ nhớ máy ảnh, sau đó chờ máy trở về trạng thái sẵn sàng.
+     * Ưu tiên `PTP_OC_NIKON_InitiateCaptureRecInMedia` (`0x9207`), fallback sang `PTP_OC_InitiateCapture` (`0x100E`).
+     */
+    suspend fun capture(
+        autofocus: Boolean = true,
+        readyTimeoutMs: Long = DEFAULT_READY_TIMEOUT_MS,
+        pollIntervalMs: Long = DEFAULT_POLL_INTERVAL_MS
+    ) {
+        if (!isSessionOpen) {
+            openSession()
+        }
+
+        val ops = supportedOperations
+        val useNikonCapture = ops == null || OPERATION_INITIATE_CAPTURE_REC_IN_MEDIA in ops
+        if (useNikonCapture) {
+            val afParam = if (autofocus) CAPTURE_AF_ENABLED else CAPTURE_AF_DISABLED
+            session.execute(
+                operationCode = OPERATION_INITIATE_CAPTURE_REC_IN_MEDIA,
+                afParam,
+                CAPTURE_TARGET_MEDIA,
+                timeoutMs = CAPTURE_COMMAND_TIMEOUT_MS
+            )
+        } else {
+            session.execute(
+                operationCode = PtpConstants.OPERATION_INITIATE_CAPTURE,
+                0,
+                0,
+                timeoutMs = CAPTURE_COMMAND_TIMEOUT_MS
+            )
+        }
+
+        val supportsDeviceReady = ops == null || OPERATION_DEVICE_READY in ops
+        if (supportsDeviceReady) {
+            waitUntilReady(timeoutMs = readyTimeoutMs, pollIntervalMs = pollIntervalMs)
+        }
+    }
+
+    /**
+     * Thăm dò `PTP_OC_NIKON_DeviceReady` (`0x90C8`) cho đến khi máy ảnh trả `RESPONSE_OK` (`0x2001`).
+     * Ném [PtpProtocolException] với mã `RESPONSE_DEVICE_BUSY` nếu quá [timeoutMs].
+     */
+    suspend fun waitUntilReady(
+        timeoutMs: Long = DEFAULT_READY_TIMEOUT_MS,
+        pollIntervalMs: Long = DEFAULT_POLL_INTERVAL_MS
+    ) {
+        require(timeoutMs >= 0) { "timeoutMs must be >= 0" }
+        require(pollIntervalMs >= 0) { "pollIntervalMs must be >= 0" }
+
+        val start = timeSource.markNow()
+        val deadline = timeoutMs.milliseconds
+        while (true) {
+            val response = session.execute(
+                operationCode = OPERATION_DEVICE_READY,
+                okCodes = DEVICE_READY_OK_CODES
+            )
+            if (response.code == PtpConstants.RESPONSE_OK) {
+                return
+            }
+            if (start.elapsedNow() >= deadline) {
+                throw PtpProtocolException(
+                    message = "Máy ảnh vẫn bận sau ${timeoutMs}ms",
+                    responseCode = PtpConstants.RESPONSE_DEVICE_BUSY
+                )
+            }
+            if (pollIntervalMs > 0) {
+                delayFn(pollIntervalMs)
+            }
+        }
+    }
+
     override fun close() {
         session.close()
     }
 
     companion object {
-        // Nguồn: libgphoto2 camlibs/ptp2/ptp.h (PTP_OC_NIKON_StartLiveView)
-        const val OPERATION_START_LIVE_VIEW: Int = 0x9201
+        // Nguồn: libgphoto2 camlibs/ptp2/ptp.h
+        const val OPERATION_DEVICE_READY: Int = 0x90C8 // PTP_OC_NIKON_DeviceReady
+        const val OPERATION_START_LIVE_VIEW: Int = 0x9201 // PTP_OC_NIKON_StartLiveView
+        const val OPERATION_INITIATE_CAPTURE_REC_IN_MEDIA: Int = 0x9207 // PTP_OC_NIKON_InitiateCaptureRecInMedia
+
+        // Tham số cho ptp_nikon_capture2 (libgphoto2 camlibs/ptp2/ptp.h):
+        // af ? 0xfffffffe : 0xffffffff, target = 0 (media card)
+        const val CAPTURE_AF_ENABLED: Int = -2 // 0xFFFFFFFE
+        const val CAPTURE_AF_DISABLED: Int = -1 // 0xFFFFFFFF
+        const val CAPTURE_TARGET_MEDIA: Int = 0
+
+        const val CAPTURE_COMMAND_TIMEOUT_MS: Int = 10_000
+        const val DEFAULT_READY_TIMEOUT_MS: Long = 15_000L
+        const val DEFAULT_POLL_INTERVAL_MS: Long = 100L
+
+        private val DEVICE_READY_OK_CODES: Set<Int> = setOf(
+            PtpConstants.RESPONSE_OK,
+            PtpConstants.RESPONSE_DEVICE_BUSY
+        )
     }
 }

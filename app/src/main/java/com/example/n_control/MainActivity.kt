@@ -37,7 +37,9 @@ class MainActivity : ComponentActivity() {
                 ConnectionScreen(
                     state = connectionState,
                     onRefresh = { connectionViewModel.refreshConnection(forceReconnect = true) },
-                    onDisconnect = connectionViewModel::disconnect
+                    onDisconnect = connectionViewModel::disconnect,
+                    onCapture = { connectionViewModel.capturePhoto() },
+                    onAutofocusChange = connectionViewModel::setAutofocus
                 )
             }
         }

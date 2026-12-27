@@ -44,7 +44,17 @@
     <string name="connection_error_unexpected_title">Unexpected connection error</string>
     <string name="connection_error_unexpected_recovery">Reconnect the USB cable and tap Retry.</string>
 
-    <!-- Actions -->
+    <!-- Capture controls & feedback -->
+    <string name="connection_action_capture">Shutter</string>
+    <string name="connection_action_capturing">Capturing…</string>
+    <string name="connection_action_focusing_and_capturing">Focusing &amp; capturing…</string>
+    <string name="connection_capture_ready">Ready to shoot</string>
+    <string name="connection_capture_succeeded">Captured · %1$d taken</string>
+    <string name="connection_capture_error_busy">Camera is still busy. Wait a moment and try again.</string>
+    <string name="connection_capture_error_protocol">Camera rejected the capture command (check focus or memory card).</string>
+    <string name="connection_capture_failed">Capture failed. Please try again.</string>
+    <string name="connection_af_on">AF</string>
+    <string name="connection_af_off">No AF</string>
     <string name="connection_action_scan">Check connection</string>
     <string name="connection_action_request_permission">Request permission again</string>
     <string name="connection_action_retry">Retry</string>

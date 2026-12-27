@@ -105,6 +105,173 @@ class NikonCameraTest {
         assertEquals(false, camera.isSessionOpen)
     }
 
+    @Test
+    fun capture_usesNikonCaptureInMediaAndPollsDeviceReadyUntilOk() = runBlocking {
+        val transport = QueueTransport().apply {
+            // OpenSession (txId = 0)
+            enqueue(encodeContainer(PtpConstants.CONTAINER_RESPONSE, PtpConstants.RESPONSE_OK, 0))
+            // InitiateCaptureRecInMedia (txId = 1)
+            enqueue(encodeContainer(PtpConstants.CONTAINER_RESPONSE, PtpConstants.RESPONSE_OK, 1))
+            // DeviceReady #1 -> Busy (txId = 2)
+            enqueue(
+                encodeContainer(
+                    PtpConstants.CONTAINER_RESPONSE,
+                    PtpConstants.RESPONSE_DEVICE_BUSY,
+                    2
+                )
+            )
+            // DeviceReady #2 -> Busy (txId = 3)
+            enqueue(
+                encodeContainer(
+                    PtpConstants.CONTAINER_RESPONSE,
+                    PtpConstants.RESPONSE_DEVICE_BUSY,
+                    3
+                )
+            )
+            // DeviceReady #3 -> OK (txId = 4)
+            enqueue(encodeContainer(PtpConstants.CONTAINER_RESPONSE, PtpConstants.RESPONSE_OK, 4))
+        }
+        var pollDelays = 0
+        val camera = NikonCamera(
+            session = PtpSession(transport, ioDispatcher = Dispatchers.Unconfined),
+            delayFn = { pollDelays++ }
+        )
+
+        camera.capture(autofocus = true)
+
+        assertTrue(camera.isSessionOpen)
+        assertEquals(2, pollDelays)
+        assertEquals(5, transport.written.size)
+        assertEquals(
+            NikonCamera.OPERATION_INITIATE_CAPTURE_REC_IN_MEDIA,
+            readU16(transport.written[1], 6)
+        )
+        assertEquals(NikonCamera.CAPTURE_AF_ENABLED, readI32(transport.written[1], 12))
+        assertEquals(NikonCamera.CAPTURE_TARGET_MEDIA, readI32(transport.written[1], 16))
+        assertEquals(NikonCamera.OPERATION_DEVICE_READY, readU16(transport.written[2], 6))
+        assertEquals(NikonCamera.OPERATION_DEVICE_READY, readU16(transport.written[4], 6))
+    }
+
+    @Test
+    fun capture_fallsBackToStandardInitiateCaptureWhenNikonOpcodeUnsupported() = runBlocking {
+        val payload = DeviceInfoParserTest.buildDeviceInfoBytes(
+            operations = listOf(
+                PtpConstants.OPERATION_GET_DEVICE_INFO,
+                PtpConstants.OPERATION_OPEN_SESSION,
+                PtpConstants.OPERATION_INITIATE_CAPTURE
+            )
+        )
+        val transport = QueueTransport().apply {
+            // GetDeviceInfo (txId = 0)
+            enqueue(
+                encodeContainer(
+                    PtpConstants.CONTAINER_DATA,
+                    PtpConstants.OPERATION_GET_DEVICE_INFO,
+                    0,
+                    payload
+                )
+            )
+            enqueue(encodeContainer(PtpConstants.CONTAINER_RESPONSE, PtpConstants.RESPONSE_OK, 0))
+            // OpenSession (txId = 0)
+            enqueue(encodeContainer(PtpConstants.CONTAINER_RESPONSE, PtpConstants.RESPONSE_OK, 0))
+            // Standard InitiateCapture (txId = 1)
+            enqueue(encodeContainer(PtpConstants.CONTAINER_RESPONSE, PtpConstants.RESPONSE_OK, 1))
+        }
+        val camera = NikonCamera(
+            session = PtpSession(transport, ioDispatcher = Dispatchers.Unconfined),
+            delayFn = {}
+        )
+
+        camera.getDeviceInfo()
+        camera.capture(autofocus = false)
+
+        assertEquals(3, transport.written.size)
+        assertEquals(PtpConstants.OPERATION_INITIATE_CAPTURE, readU16(transport.written[2], 6))
+        assertEquals(0, readI32(transport.written[2], 12))
+        assertEquals(0, readI32(transport.written[2], 16))
+    }
+
+    @Test
+    fun capture_withAutofocusDisabledSendsNoAfParam() = runBlocking {
+        val transport = QueueTransport().apply {
+            enqueue(encodeContainer(PtpConstants.CONTAINER_RESPONSE, PtpConstants.RESPONSE_OK, 0))
+            enqueue(encodeContainer(PtpConstants.CONTAINER_RESPONSE, PtpConstants.RESPONSE_OK, 1))
+            enqueue(encodeContainer(PtpConstants.CONTAINER_RESPONSE, PtpConstants.RESPONSE_OK, 2))
+        }
+        val camera = NikonCamera(
+            session = PtpSession(transport, ioDispatcher = Dispatchers.Unconfined),
+            delayFn = {}
+        )
+
+        camera.capture(autofocus = false)
+
+        assertEquals(
+            NikonCamera.OPERATION_INITIATE_CAPTURE_REC_IN_MEDIA,
+            readU16(transport.written[1], 6)
+        )
+        assertEquals(NikonCamera.CAPTURE_AF_DISABLED, readI32(transport.written[1], 12))
+        assertEquals(NikonCamera.CAPTURE_TARGET_MEDIA, readI32(transport.written[1], 16))
+    }
+
+    @Test
+    fun waitUntilReady_throwsImmediatelyOnNonBusyError() {
+        val transport = QueueTransport().apply {
+            enqueue(
+                encodeContainer(
+                    PtpConstants.CONTAINER_RESPONSE,
+                    PtpConstants.RESPONSE_GENERAL_ERROR,
+                    0
+                )
+            )
+        }
+        var delayCalls = 0
+        val camera = NikonCamera(
+            session = PtpSession(transport, ioDispatcher = Dispatchers.Unconfined),
+            delayFn = { delayCalls++ }
+        )
+
+        val error = assertThrows(PtpProtocolException::class.java) {
+            runBlocking { camera.waitUntilReady(timeoutMs = 5_000, pollIntervalMs = 100) }
+        }
+        assertEquals(PtpConstants.RESPONSE_GENERAL_ERROR, error.responseCode)
+        assertEquals(0, delayCalls)
+    }
+
+    @Test
+    fun waitUntilReady_throwsDeviceBusyOnTimeout() {
+        val fakeTime = kotlin.time.TestTimeSource()
+        val transport = QueueTransport().apply {
+            repeat(4) { tx ->
+                enqueue(
+                    encodeContainer(
+                        PtpConstants.CONTAINER_RESPONSE,
+                        PtpConstants.RESPONSE_DEVICE_BUSY,
+                        tx
+                    )
+                )
+            }
+        }
+        val camera = NikonCamera(
+            session = PtpSession(transport, ioDispatcher = Dispatchers.Unconfined),
+            delayFn = { ms -> fakeTime += kotlin.time.Duration.Companion.run { ms.milliseconds } },
+            timeSource = fakeTime
+        )
+
+        val error = assertThrows(PtpProtocolException::class.java) {
+            runBlocking { camera.waitUntilReady(timeoutMs = 200, pollIntervalMs = 100) }
+        }
+        assertEquals(PtpConstants.RESPONSE_DEVICE_BUSY, error.responseCode)
+    }
+
+    private fun readU16(bytes: ByteArray, offset: Int): Int =
+        (bytes[offset].toInt() and 0xFF) or ((bytes[offset + 1].toInt() and 0xFF) shl 8)
+
+    private fun readI32(bytes: ByteArray, offset: Int): Int =
+        (bytes[offset].toInt() and 0xFF) or
+            ((bytes[offset + 1].toInt() and 0xFF) shl 8) or
+            ((bytes[offset + 2].toInt() and 0xFF) shl 16) or
+            ((bytes[offset + 3].toInt() and 0xFF) shl 24)
+
     private class QueueTransport : PtpTransport {
         val written = mutableListOf<ByteArray>()
         private val queue = ArrayDeque<ByteArray>()

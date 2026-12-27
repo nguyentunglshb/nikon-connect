@@ -44,7 +44,17 @@
     <string name="connection_error_unexpected_title">Lỗi kết nối không mong muốn</string>
     <string name="connection_error_unexpected_recovery">Rút và cắm lại cáp USB rồi chạm Thử lại.</string>
 
-    <!-- Actions -->
+    <!-- Capture controls & feedback -->
+    <string name="connection_action_capture">Chụp ảnh</string>
+    <string name="connection_action_capturing">Đang chụp…</string>
+    <string name="connection_action_focusing_and_capturing">Đang lấy nét &amp; chụp…</string>
+    <string name="connection_capture_ready">Sẵn sàng chụp</string>
+    <string name="connection_capture_succeeded">Đã chụp · %1$d tấm</string>
+    <string name="connection_capture_error_busy">Máy ảnh vẫn đang bận. Chờ một lát rồi thử lại.</string>
+    <string name="connection_capture_error_protocol">Máy ảnh từ chối lệnh chụp (kiểm tra lấy nét hoặc thẻ nhớ).</string>
+    <string name="connection_capture_failed">Chụp thất bại. Hãy thử lại.</string>
+    <string name="connection_af_on">AF</string>
+    <string name="connection_af_off">Không AF</string>
     <string name="connection_action_scan">Kiểm tra lại</string>
     <string name="connection_action_request_permission">Yêu cầu lại quyền</string>
     <string name="connection_action_retry">Thử lại</string>

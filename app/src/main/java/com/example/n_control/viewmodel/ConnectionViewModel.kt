@@ -5,6 +5,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import com.example.n_control.nikon.NikonCamera
 import com.example.n_control.ptp.DeviceInfo
+import com.example.n_control.ptp.PtpConstants
 import com.example.n_control.ptp.PtpProtocolException
 import com.example.n_control.ptp.PtpSession
 import com.example.n_control.ptp.PtpTransport
@@ -37,6 +38,28 @@ enum class ConnectionErrorReason {
 }
 
 /**
+ * Phân loại lỗi chụp ảnh để tầng UI hiển thị thông điệp đa ngôn ngữ (i18n).
+ */
+enum class CaptureErrorReason {
+    DEVICE_BUSY,
+    PROTOCOL_ERROR,
+    UNEXPECTED_ERROR
+}
+
+/**
+ * Trạng thái thực hiện lệnh chụp ảnh hiện tại (dùng khi đã kết nối).
+ */
+sealed interface CaptureStatus {
+    data object Idle : CaptureStatus
+    data class Capturing(val autofocus: Boolean) : CaptureStatus
+    data class Succeeded(val shotCount: Int) : CaptureStatus
+    data class Failed(
+        val reason: CaptureErrorReason,
+        val detail: String? = null
+    ) : CaptureStatus
+}
+
+/**
  * Trạng thái kết nối máy ảnh Nikon qua USB hiển thị cho tầng UI.
  */
 sealed interface ConnectionState {
@@ -45,7 +68,10 @@ sealed interface ConnectionState {
     data class Connecting(val deviceName: String) : ConnectionState
     data class Connected(
         val deviceName: String,
-        val deviceInfo: DeviceInfo
+        val deviceInfo: DeviceInfo,
+        val captureStatus: CaptureStatus = CaptureStatus.Idle,
+        val shotCount: Int = 0,
+        val autofocusEnabled: Boolean = true
     ) : ConnectionState {
         val cameraTitle: String
             get() {
@@ -104,6 +130,7 @@ class ConnectionViewModel(
     private var activeDeviceId: Int? = null
     private var activeCamera: NikonCamera? = null
     private var connectJob: Job? = null
+    private var captureJob: Job? = null
     private var pendingCloseJob: Job? = null
 
     init {
@@ -132,6 +159,75 @@ class ConnectionViewModel(
     fun disconnect() {
         teardownConnection(gracefulCloseSession = true)
         _state.value = ConnectionState.Disconnected
+    }
+
+    /**
+     * Bật/tắt tự động lấy nét (AF) trước khi nhả màn trập.
+     */
+    fun setAutofocus(enabled: Boolean) {
+        val currentState = _state.value as? ConnectionState.Connected ?: return
+        if (currentState.captureStatus is CaptureStatus.Capturing) return
+        if (currentState.autofocusEnabled == enabled) return
+        _state.value = currentState.copy(autofocusEnabled = enabled)
+    }
+
+    /**
+     * Chụp một tấm ảnh trên máy ảnh đang kết nối và chờ máy sẵn sàng.
+     */
+    fun capturePhoto(autofocus: Boolean? = null) {
+        val currentState = _state.value as? ConnectionState.Connected ?: return
+        if (currentState.captureStatus is CaptureStatus.Capturing) return
+        val camera = activeCamera ?: return
+        val generation = connectionGeneration
+        val useAf = autofocus ?: currentState.autofocusEnabled
+
+        _state.value = currentState.copy(
+            autofocusEnabled = useAf,
+            captureStatus = CaptureStatus.Capturing(autofocus = useAf)
+        )
+        captureJob = scope.launch {
+            try {
+                withContext(ioDispatcher) {
+                    camera.capture(autofocus = useAf)
+                }
+                if (generation != connectionGeneration) return@launch
+                val latest = _state.value as? ConnectionState.Connected ?: return@launch
+                val updatedCount = latest.shotCount + 1
+                _state.value = latest.copy(
+                    shotCount = updatedCount,
+                    captureStatus = CaptureStatus.Succeeded(shotCount = updatedCount)
+                )
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (e: PtpTransportException) {
+                if (generation != connectionGeneration) return@launch
+                teardownConnection()
+                _state.value = ConnectionState.Error(
+                    reason = ConnectionErrorReason.USB_OPEN_FAILED,
+                    detail = e.message
+                )
+            } catch (e: PtpProtocolException) {
+                if (generation != connectionGeneration) return@launch
+                val latest = _state.value as? ConnectionState.Connected ?: return@launch
+                val reason = if (e.responseCode == PtpConstants.RESPONSE_DEVICE_BUSY) {
+                    CaptureErrorReason.DEVICE_BUSY
+                } else {
+                    CaptureErrorReason.PROTOCOL_ERROR
+                }
+                _state.value = latest.copy(
+                    captureStatus = CaptureStatus.Failed(reason = reason, detail = e.message)
+                )
+            } catch (e: Exception) {
+                if (generation != connectionGeneration) return@launch
+                val latest = _state.value as? ConnectionState.Connected ?: return@launch
+                _state.value = latest.copy(
+                    captureStatus = CaptureStatus.Failed(
+                        reason = CaptureErrorReason.UNEXPECTED_ERROR,
+                        detail = e.message
+                    )
+                )
+            }
+        }
     }
 
     private fun observeUsbEvents() {
@@ -256,6 +352,8 @@ class ConnectionViewModel(
         connectionGeneration++
         connectJob?.cancel()
         connectJob = null
+        captureJob?.cancel()
+        captureJob = null
         activeDeviceId = null
         val cameraToClose = activeCamera
         activeCamera = null

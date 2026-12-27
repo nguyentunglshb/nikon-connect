@@ -24,6 +24,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LinearProgressIndicator
@@ -51,6 +52,7 @@ import androidx.compose.ui.unit.dp
 import com.example.n_control.R
 import com.example.n_control.ptp.DeviceInfo
 import com.example.n_control.ui.theme.NControlTheme
+import com.example.n_control.viewmodel.CaptureStatus
 import com.example.n_control.viewmodel.ConnectionErrorReason
 import com.example.n_control.viewmodel.ConnectionState
 
@@ -59,6 +61,8 @@ fun ConnectionScreen(
     state: ConnectionState,
     onRefresh: () -> Unit,
     onDisconnect: () -> Unit,
+    onCapture: () -> Unit = {},
+    onAutofocusChange: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     Scaffold(
@@ -77,13 +81,17 @@ fun ConnectionScreen(
                 LandscapeConnectionLayout(
                     state = state,
                     onRefresh = onRefresh,
-                    onDisconnect = onDisconnect
+                    onDisconnect = onDisconnect,
+                    onCapture = onCapture,
+                    onAutofocusChange = onAutofocusChange
                 )
             } else {
                 PortraitConnectionLayout(
                     state = state,
                     onRefresh = onRefresh,
-                    onDisconnect = onDisconnect
+                    onDisconnect = onDisconnect,
+                    onCapture = onCapture,
+                    onAutofocusChange = onAutofocusChange
                 )
             }
         }
@@ -94,7 +102,9 @@ fun ConnectionScreen(
 private fun PortraitConnectionLayout(
     state: ConnectionState,
     onRefresh: () -> Unit,
-    onDisconnect: () -> Unit
+    onDisconnect: () -> Unit,
+    onCapture: () -> Unit,
+    onAutofocusChange: (Boolean) -> Unit
 ) {
     Column(
         modifier = Modifier.fillMaxSize(),
@@ -115,7 +125,9 @@ private fun PortraitConnectionLayout(
         ConnectionActions(
             state = state,
             onRefresh = onRefresh,
-            onDisconnect = onDisconnect
+            onDisconnect = onDisconnect,
+            onCapture = onCapture,
+            onAutofocusChange = onAutofocusChange
         )
     }
 }
@@ -124,7 +136,9 @@ private fun PortraitConnectionLayout(
 private fun LandscapeConnectionLayout(
     state: ConnectionState,
     onRefresh: () -> Unit,
-    onDisconnect: () -> Unit
+    onDisconnect: () -> Unit,
+    onCapture: () -> Unit,
+    onAutofocusChange: (Boolean) -> Unit
 ) {
     Row(
         modifier = Modifier.fillMaxSize(),
@@ -145,13 +159,16 @@ private fun LandscapeConnectionLayout(
         Column(
             modifier = Modifier
                 .weight(0.75f)
-                .widthIn(max = 320.dp),
+                .widthIn(max = 320.dp)
+                .verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically)
         ) {
             ConnectionActions(
                 state = state,
                 onRefresh = onRefresh,
-                onDisconnect = onDisconnect
+                onDisconnect = onDisconnect,
+                onCapture = onCapture,
+                onAutofocusChange = onAutofocusChange
             )
         }
     }
@@ -536,7 +553,9 @@ private fun StatusHeroRow(
 private fun ConnectionActions(
     state: ConnectionState,
     onRefresh: () -> Unit,
-    onDisconnect: () -> Unit
+    onDisconnect: () -> Unit,
+    onCapture: () -> Unit,
+    onAutofocusChange: (Boolean) -> Unit
 ) {
     Column(
         modifier = Modifier.fillMaxWidth(),
@@ -585,29 +604,50 @@ private fun ConnectionActions(
                 }
             }
             is ConnectionState.Connected -> {
-                Button(
-                    onClick = onRefresh,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .defaultMinSize(minHeight = 52.dp)
+                val isCapturing = state.captureStatus is CaptureStatus.Capturing
+                ShutterControl(
+                    captureStatus = state.captureStatus,
+                    autofocusEnabled = state.autofocusEnabled,
+                    onCapture = onCapture,
+                    onAutofocusChange = onAutofocusChange
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    Text(
-                        text = stringResource(R.string.connection_action_refresh),
-                        style = MaterialTheme.typography.labelLarge
-                    )
-                }
-                OutlinedButton(
-                    onClick = onDisconnect,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .defaultMinSize(minHeight = 52.dp),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
-                ) {
-                    Text(
-                        text = stringResource(R.string.connection_action_disconnect),
-                        style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.onBackground
-                    )
+                    OutlinedButton(
+                        onClick = onRefresh,
+                        enabled = !isCapturing,
+                        colors = ButtonDefaults.outlinedButtonColors(
+                            contentColor = MaterialTheme.colorScheme.onBackground
+                        ),
+                        modifier = Modifier
+                            .weight(1f)
+                            .defaultMinSize(minHeight = 48.dp),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+                    ) {
+                        Text(
+                            text = stringResource(R.string.connection_action_refresh),
+                            style = MaterialTheme.typography.labelLarge,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    OutlinedButton(
+                        onClick = onDisconnect,
+                        modifier = Modifier
+                            .weight(1f)
+                            .defaultMinSize(minHeight = 48.dp),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+                    ) {
+                        Text(
+                            text = stringResource(R.string.connection_action_disconnect),
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onBackground,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
             }
             is ConnectionState.Error -> {
