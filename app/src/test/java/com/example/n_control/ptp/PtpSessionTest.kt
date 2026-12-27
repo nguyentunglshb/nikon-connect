@@ -363,6 +363,133 @@ class PtpSessionTest {
     }
 
     @Test
+    fun openSession_resetsTransactionIdAndMarksSessionOpen() = runBlocking {
+        val transport = FakePtpTransport().apply {
+            enqueue(buildContainer(PtpConstants.CONTAINER_RESPONSE, PtpConstants.RESPONSE_OK, 0))
+            enqueue(buildContainer(PtpConstants.CONTAINER_RESPONSE, PtpConstants.RESPONSE_OK, 0))
+            enqueue(buildContainer(PtpConstants.CONTAINER_RESPONSE, PtpConstants.RESPONSE_OK, 1))
+        }
+        val session = PtpSession(transport, ioDispatcher = Dispatchers.Unconfined)
+
+        // Gửi 1 lệnh trước để tăng txId lên 1
+        session.execute(PtpConstants.OPERATION_GET_DEVICE_INFO)
+
+        session.openSession()
+
+        assertTrue(session.isSessionOpen)
+        val next = session.execute(PtpConstants.OPERATION_GET_DEVICE_INFO)
+        assertEquals(1, next.transactionId)
+
+        // Gói OpenSession: opcode 0x1002, txId=0, param0=1
+        val openPacket = transport.writtenPackets[1]
+        assertEquals(PtpConstants.OPERATION_OPEN_SESSION, readUInt16Le(openPacket, 6))
+        assertEquals(0, readInt32Le(openPacket, 8))
+        assertEquals(1, readInt32Le(openPacket, 12))
+    }
+
+    @Test
+    fun openSession_recoversFromSessionAlreadyOpenedByClosingAndReopening() = runBlocking {
+        val transport = FakePtpTransport().apply {
+            // Lần 1: OpenSession(txId=0) -> 0x201E (SessionAlreadyOpened)
+            enqueue(
+                buildContainer(
+                    PtpConstants.CONTAINER_RESPONSE,
+                    PtpConstants.RESPONSE_SESSION_ALREADY_OPENED,
+                    0
+                )
+            )
+            // Tự động CloseSession(txId=1) -> OK
+            enqueue(buildContainer(PtpConstants.CONTAINER_RESPONSE, PtpConstants.RESPONSE_OK, 1))
+            // Lần 2: OpenSession(txId=0) -> OK
+            enqueue(buildContainer(PtpConstants.CONTAINER_RESPONSE, PtpConstants.RESPONSE_OK, 0))
+            // Lệnh tiếp theo phải dùng txId=1
+            enqueue(buildContainer(PtpConstants.CONTAINER_RESPONSE, PtpConstants.RESPONSE_OK, 1))
+        }
+        val session = PtpSession(transport, ioDispatcher = Dispatchers.Unconfined)
+
+        session.openSession()
+
+        assertTrue(session.isSessionOpen)
+        assertEquals(3, transport.writtenPackets.size)
+        assertEquals(PtpConstants.OPERATION_OPEN_SESSION, readUInt16Le(transport.writtenPackets[0], 6))
+        assertEquals(0, readInt32Le(transport.writtenPackets[0], 8))
+        assertEquals(PtpConstants.OPERATION_CLOSE_SESSION, readUInt16Le(transport.writtenPackets[1], 6))
+        assertEquals(1, readInt32Le(transport.writtenPackets[1], 8))
+        assertEquals(PtpConstants.OPERATION_OPEN_SESSION, readUInt16Le(transport.writtenPackets[2], 6))
+        assertEquals(0, readInt32Le(transport.writtenPackets[2], 8))
+
+        val followUp = session.execute(PtpConstants.OPERATION_GET_DEVICE_INFO)
+        assertEquals(1, followUp.transactionId)
+    }
+
+    @Test
+    fun openSession_throwsWhenSecondAttemptStillReturnsSessionAlreadyOpened() {
+        val transport = FakePtpTransport().apply {
+            enqueue(
+                buildContainer(
+                    PtpConstants.CONTAINER_RESPONSE,
+                    PtpConstants.RESPONSE_SESSION_ALREADY_OPENED,
+                    0
+                )
+            )
+            enqueue(buildContainer(PtpConstants.CONTAINER_RESPONSE, PtpConstants.RESPONSE_OK, 1))
+            enqueue(
+                buildContainer(
+                    PtpConstants.CONTAINER_RESPONSE,
+                    PtpConstants.RESPONSE_SESSION_ALREADY_OPENED,
+                    0
+                )
+            )
+        }
+        val session = PtpSession(transport, ioDispatcher = Dispatchers.Unconfined)
+
+        val error = assertThrows(PtpProtocolException::class.java) {
+            runBlocking { session.openSession() }
+        }
+        assertEquals(PtpConstants.RESPONSE_SESSION_ALREADY_OPENED, error.responseCode)
+        assertEquals(false, session.isSessionOpen)
+    }
+
+    @Test
+    fun openSession_rejectsZeroSessionId() {
+        val session = PtpSession(FakePtpTransport(), ioDispatcher = Dispatchers.Unconfined)
+        assertThrows(IllegalArgumentException::class.java) {
+            runBlocking { session.openSession(sessionId = 0) }
+        }
+    }
+
+    @Test
+    fun closeSession_isIdempotentAndAcceptsSessionNotOpen() = runBlocking {
+        val transport = FakePtpTransport().apply {
+            enqueue(buildContainer(PtpConstants.CONTAINER_RESPONSE, PtpConstants.RESPONSE_OK, 0))
+            enqueue(
+                buildContainer(
+                    PtpConstants.CONTAINER_RESPONSE,
+                    PtpConstants.RESPONSE_SESSION_NOT_OPEN,
+                    1
+                )
+            )
+        }
+        val session = PtpSession(transport, ioDispatcher = Dispatchers.Unconfined)
+
+        // Chưa mở -> closeSession là no-op
+        session.closeSession()
+        assertEquals(0, transport.writtenPackets.size)
+
+        session.openSession()
+        assertTrue(session.isSessionOpen)
+
+        session.closeSession()
+        assertEquals(false, session.isSessionOpen)
+        assertEquals(2, transport.writtenPackets.size)
+        assertEquals(PtpConstants.OPERATION_CLOSE_SESSION, readUInt16Le(transport.writtenPackets[1], 6))
+
+        // Gọi lại lần 2 -> no-op
+        session.closeSession()
+        assertEquals(2, transport.writtenPackets.size)
+    }
+
+    @Test
     fun close_closesUnderlyingTransport() {
         val transport = FakePtpTransport()
         val session = PtpSession(transport, ioDispatcher = Dispatchers.Unconfined)

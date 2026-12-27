@@ -16,6 +16,8 @@ object PtpConstants {
 
     // Standard operation codes — libgphoto2 camlibs/ptp2/ptp.h (PTP_OC_*)
     const val OPERATION_GET_DEVICE_INFO: Int = 0x1001
+    const val OPERATION_OPEN_SESSION: Int = 0x1002
+    const val OPERATION_CLOSE_SESSION: Int = 0x1003
 
     // Standard response codes — libgphoto2 camlibs/ptp2/ptp.h (PTP_RC_*)
     const val RESPONSE_OK: Int = 0x2001

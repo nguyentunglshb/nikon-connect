@@ -12,3 +12,8 @@ Bài nào kiểm tra tự động được thì thêm vào `.agents/hooks/check.
 - Lỗi: Nút "Làm mới" ở trạng thái `Connected` gọi chung `refreshConnection()` có guard bỏ qua khi `activeDeviceId` đã kết nối, khiến người dùng bấm nút không có tác dụng.
 - Nguyên nhân: Dùng chung một luồng cho cả sự kiện tự động (`onNewIntent`/`Attached`) và hành động chủ động của người dùng.
 - Quy tắc: Tách rõ `forceReconnect` (hoặc hàm riêng) giữa hành động chủ động của người dùng và sự kiện hệ thống, kèm unit test xác nhận cả hai nhánh.
+
+### 2026-12-27 Retry OpenSession sau 0x201E chỉ được chấp nhận RESPONSE_OK
+- Lỗi: Lần gọi `OpenSession` thứ hai sau `CloseSession` vẫn dùng chung `okCodes` chứa `0x201E`, khiến phiên không thực sự mở mới nhưng vẫn đánh dấu `isSessionOpen = true`.
+- Nguyên nhân: Dùng lại bộ `okCodes` khoan dung của lần thử đầu cho lần retry sau khi đã đóng phiên cũ.
+- Quy tắc: Lần retry `OpenSession` sau `CloseSession` chỉ chấp nhận `RESPONSE_OK` (`0x2001`), đặt `isSessionOpen = false` đầu `openSession()` và có unit test cho ca retry thất bại.

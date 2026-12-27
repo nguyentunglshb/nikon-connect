@@ -127,10 +127,10 @@ class ConnectionViewModel(
     }
 
     /**
-     * Chủ động ngắt kết nối và đóng tài nguyên USB hiện tại.
+     * Chủ động ngắt kết nối: gửi CloseSession êm đẹp (khi cáp vẫn còn) rồi đóng tài nguyên USB.
      */
     fun disconnect() {
-        teardownConnection()
+        teardownConnection(gracefulCloseSession = true)
         _state.value = ConnectionState.Disconnected
     }
 
@@ -209,6 +209,7 @@ class ConnectionViewModel(
                     val cam = cameraFactory(transport)
                     try {
                         val deviceInfo = cam.getDeviceInfo()
+                        cam.openSession()
                         cam to deviceInfo
                     } catch (t: Throwable) {
                         runCatching { cam.close() }
@@ -251,21 +252,24 @@ class ConnectionViewModel(
         }
     }
 
-    private fun teardownConnection() {
+    private fun teardownConnection(gracefulCloseSession: Boolean = false) {
         connectionGeneration++
         connectJob?.cancel()
         connectJob = null
         activeDeviceId = null
         val cameraToClose = activeCamera
         activeCamera = null
-        enqueueClose(cameraToClose)
+        enqueueClose(cameraToClose, gracefulCloseSession = gracefulCloseSession)
     }
 
-    private fun enqueueClose(camera: NikonCamera?) {
+    private fun enqueueClose(camera: NikonCamera?, gracefulCloseSession: Boolean = false) {
         if (camera == null) return
         val previousClose = pendingCloseJob
         pendingCloseJob = closeScope.launch {
             previousClose?.join()
+            if (gracefulCloseSession) {
+                runCatching { camera.closeSession(timeoutMs = GRACEFUL_CLOSE_TIMEOUT_MS) }
+            }
             runCatching { camera.close() }
         }
     }
@@ -282,6 +286,8 @@ class ConnectionViewModel(
     }
 
     companion object {
+        private const val GRACEFUL_CLOSE_TIMEOUT_MS = 500
+
         fun factory(application: Application): ViewModelProvider.Factory =
             object : ViewModelProvider.Factory {
                 @Suppress("UNCHECKED_CAST")

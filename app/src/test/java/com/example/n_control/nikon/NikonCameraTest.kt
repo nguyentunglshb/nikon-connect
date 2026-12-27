@@ -78,6 +78,33 @@ class NikonCameraTest {
         }
     }
 
+    @Test
+    fun openAndCloseSession_updatesSessionState() = runBlocking {
+        val transport = QueueTransport().apply {
+            enqueue(
+                encodeContainer(
+                    type = PtpConstants.CONTAINER_RESPONSE,
+                    code = PtpConstants.RESPONSE_OK,
+                    txId = 0
+                )
+            )
+            enqueue(
+                encodeContainer(
+                    type = PtpConstants.CONTAINER_RESPONSE,
+                    code = PtpConstants.RESPONSE_OK,
+                    txId = 1
+                )
+            )
+        }
+        val camera = NikonCamera(PtpSession(transport, ioDispatcher = Dispatchers.Unconfined))
+
+        assertEquals(false, camera.isSessionOpen)
+        camera.openSession()
+        assertTrue(camera.isSessionOpen)
+        camera.closeSession()
+        assertEquals(false, camera.isSessionOpen)
+    }
+
     private class QueueTransport : PtpTransport {
         val written = mutableListOf<ByteArray>()
         private val queue = ArrayDeque<ByteArray>()

@@ -18,11 +18,78 @@ class PtpSession(
     private val mutex = Mutex()
     private var nextTransactionId: Int = 0
 
+    @Volatile
+    var isSessionOpen: Boolean = false
+        private set
+
     /**
      * Đặt lại bộ đếm transactionId về 0 (dùng trước OpenSession).
      */
     suspend fun resetTransactionId() {
         mutex.withLock {
+            nextTransactionId = 0
+        }
+    }
+
+    /**
+     * Mở phiên PTP bằng lệnh `OpenSession` (0x1002) với [sessionId] (mặc định 1).
+     * Nếu máy ảnh báo phiên đã mở (`0x201E`), tự động đóng phiên cũ bằng `CloseSession` (0x1003)
+     * rồi đặt lại `transactionId = 0` và mở lại phiên mới.
+     */
+    suspend fun openSession(
+        sessionId: Int = DEFAULT_SESSION_ID,
+        timeoutMs: Int = PtpTransport.DEFAULT_TIMEOUT_MS
+    ) = mutex.withLock {
+        require(sessionId != 0) { "PTP sessionId must be non-zero" }
+
+        isSessionOpen = false
+        nextTransactionId = 0
+        val firstResponse = executeLocked(
+            operationCode = PtpConstants.OPERATION_OPEN_SESSION,
+            params = intArrayOf(sessionId),
+            dataOut = null,
+            okCodes = OPEN_SESSION_OK_CODES,
+            timeoutMs = timeoutMs
+        )
+
+        if (firstResponse.code == PtpConstants.RESPONSE_SESSION_ALREADY_OPENED) {
+            executeLocked(
+                operationCode = PtpConstants.OPERATION_CLOSE_SESSION,
+                params = IntArray(0),
+                dataOut = null,
+                okCodes = CLOSE_SESSION_OK_CODES,
+                timeoutMs = timeoutMs
+            )
+            nextTransactionId = 0
+            executeLocked(
+                operationCode = PtpConstants.OPERATION_OPEN_SESSION,
+                params = intArrayOf(sessionId),
+                dataOut = null,
+                okCodes = DEFAULT_OK_CODES,
+                timeoutMs = timeoutMs
+            )
+        }
+
+        isSessionOpen = true
+    }
+
+    /**
+     * Đóng phiên PTP bằng lệnh `CloseSession` (0x1003). Idempotent khi phiên chưa mở.
+     */
+    suspend fun closeSession(
+        timeoutMs: Int = PtpTransport.DEFAULT_TIMEOUT_MS
+    ) = mutex.withLock {
+        if (!isSessionOpen) return@withLock
+        try {
+            executeLocked(
+                operationCode = PtpConstants.OPERATION_CLOSE_SESSION,
+                params = IntArray(0),
+                dataOut = null,
+                okCodes = CLOSE_SESSION_OK_CODES,
+                timeoutMs = timeoutMs
+            )
+        } finally {
+            isSessionOpen = false
             nextTransactionId = 0
         }
     }
@@ -40,12 +107,28 @@ class PtpSession(
         okCodes: Set<Int> = DEFAULT_OK_CODES,
         timeoutMs: Int = PtpTransport.DEFAULT_TIMEOUT_MS
     ): PtpResponse = mutex.withLock {
+        executeLocked(
+            operationCode = operationCode,
+            params = params,
+            dataOut = dataOut,
+            okCodes = okCodes,
+            timeoutMs = timeoutMs
+        )
+    }
+
+    private suspend fun executeLocked(
+        operationCode: Int,
+        params: IntArray,
+        dataOut: ByteArray?,
+        okCodes: Set<Int>,
+        timeoutMs: Int
+    ): PtpResponse {
         val txId = nextTransactionId
         val commandContainer = encodeCommandContainer(operationCode, txId, params)
         val dataOutContainer = dataOut?.let { encodeDataContainer(operationCode, txId, it) }
         nextTransactionId = txId + 1
 
-        withContext(ioDispatcher) {
+        return withContext(ioDispatcher) {
             transport.write(commandContainer, timeoutMs = timeoutMs)
             if (dataOutContainer != null) {
                 transport.write(dataOutContainer, timeoutMs = timeoutMs)
@@ -187,13 +270,23 @@ class PtpSession(
     }
 
     override fun close() {
+        isSessionOpen = false
         transport.close()
     }
 
     companion object {
+        const val DEFAULT_SESSION_ID: Int = 1
         private const val READ_CHUNK_SIZE = 16 * 1024
         private const val MAX_CONTAINER_SIZE = 64L * 1024 * 1024
         private const val MAX_CONSECUTIVE_ZLPS = 4
         val DEFAULT_OK_CODES: Set<Int> = setOf(PtpConstants.RESPONSE_OK)
+        private val OPEN_SESSION_OK_CODES: Set<Int> = setOf(
+            PtpConstants.RESPONSE_OK,
+            PtpConstants.RESPONSE_SESSION_ALREADY_OPENED
+        )
+        private val CLOSE_SESSION_OK_CODES: Set<Int> = setOf(
+            PtpConstants.RESPONSE_OK,
+            PtpConstants.RESPONSE_SESSION_NOT_OPEN
+        )
     }
 }

@@ -16,7 +16,7 @@
 - [x] T09 (Zf) Hiện đúng tên máy và firmware; rút cắm 5 lần không crash.
 
 ## M2. Chụp
-- [ ] T10 Mở/đóng session, xử lý lỗi "đã mở".
+- [x] T10 Mở/đóng session, xử lý lỗi "đã mở".
 - [ ] T11 (Zf) Chụp một tấm, chờ máy sẵn sàng.
 - [ ] T12 Nút chụp và phản hồi trạng thái.
 

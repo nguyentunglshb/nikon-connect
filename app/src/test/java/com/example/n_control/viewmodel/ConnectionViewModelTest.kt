@@ -102,6 +102,19 @@ class ConnectionViewModelTest {
 
         assertEquals(5, port.openedTransports.size)
         assertTrue(port.openedTransports.all { it.closed })
+        // Rút cáp đột ngột (Detached) không được gửi CloseSession tránh chờ timeout
+        port.openedTransports.forEach { transport ->
+            val opCodes = transport.writtenPackets.map { packet ->
+                (packet[6].toInt() and 0xFF) or ((packet[7].toInt() and 0xFF) shl 8)
+            }
+            assertEquals(
+                listOf(
+                    PtpConstants.OPERATION_GET_DEVICE_INFO,
+                    PtpConstants.OPERATION_OPEN_SESSION
+                ),
+                opCodes
+            )
+        }
     }
 
     @Test
@@ -157,6 +170,18 @@ class ConnectionViewModelTest {
 
         assertEquals(ConnectionState.Disconnected, viewModel.state.value)
         assertTrue(port.openedTransports.single().closed)
+        // Xác nhận disconnect() đã gửi CloseSession (0x1003) trước khi đóng transport
+        val opCodes = port.openedTransports.single().writtenPackets.map { packet ->
+            (packet[6].toInt() and 0xFF) or ((packet[7].toInt() and 0xFF) shl 8)
+        }
+        assertEquals(
+            listOf(
+                PtpConstants.OPERATION_GET_DEVICE_INFO,
+                PtpConstants.OPERATION_OPEN_SESSION,
+                PtpConstants.OPERATION_CLOSE_SESSION
+            ),
+            opCodes
+        )
     }
 
     @Test
@@ -341,11 +366,13 @@ class ConnectionViewModelTest {
 
     private class ScriptedTransport(chunks: List<ByteArray>) : PtpTransport {
         private val queue = ArrayDeque(chunks)
+        val writtenPackets = mutableListOf<ByteArray>()
         var closed: Boolean = false
             private set
 
         override fun write(buffer: ByteArray, offset: Int, length: Int, timeoutMs: Int) {
             validateTransferBounds(buffer.size, offset, length, timeoutMs)
+            writtenPackets.add(buffer.copyOfRange(offset, offset + length))
         }
 
         override fun read(buffer: ByteArray, offset: Int, length: Int, timeoutMs: Int): Int {
@@ -381,6 +408,16 @@ class ConnectionViewModelTest {
                         type = PtpConstants.CONTAINER_RESPONSE,
                         code = PtpConstants.RESPONSE_OK,
                         txId = 0
+                    ),
+                    encodeContainer(
+                        type = PtpConstants.CONTAINER_RESPONSE,
+                        code = PtpConstants.RESPONSE_OK,
+                        txId = 0
+                    ),
+                    encodeContainer(
+                        type = PtpConstants.CONTAINER_RESPONSE,
+                        code = PtpConstants.RESPONSE_OK,
+                        txId = 1
                     )
                 )
             )
