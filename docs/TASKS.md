@@ -3,9 +3,9 @@
 `[ ]` chưa làm, `[x]` xong. (Zf) = phải thử trên máy thật.
 
 ## M0. Nền móng
-- [ ] T01 Project Compose "NikonRemote" (`com.example.nikonremote`, minSdk 24), git init. Xong khi: app mẫu chạy trên điện thoại.
+- [ ] T01 Project Compose "N-Control" (`com.example.n_control`, minSdk 29), git init. Xong khi: app mẫu chạy trên điện thoại.
 - [ ] T02 Cài impeccable, chạy `/impeccable init`. Xong khi: PRODUCT.md giữ Platform = android.
-- [ ] T03 Theme theo DESIGN.md (Color.kt, Theme.kt). Xong khi: có preview sáng và tối.
+- [x] T03 Theme theo DESIGN.md (Color.kt, Theme.kt). Xong khi: có preview sáng và tối.
 
 ## M1. Kết nối
 - [ ] T04 Interface `PtpTransport` và `AndroidUsbTransport` (tách từ NikonPtp.kt, nếu đã có).
