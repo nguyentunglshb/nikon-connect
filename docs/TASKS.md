@@ -13,7 +13,7 @@
 - [x] T06 Đọc `DeviceInfo`. Xong khi: unit test đạt.
 - [x] T07 Quyền USB, cắm/rút cáp, trạng thái kết nối trong ViewModel.
 - [x] T08 Màn hình kết nối (`/impeccable shape` trước).
-- [ ] T09 (Zf) Hiện đúng tên máy và firmware; rút cắm 5 lần không crash.
+- [x] T09 (Zf) Hiện đúng tên máy và firmware; rút cắm 5 lần không crash.
 
 ## M2. Chụp
 - [ ] T10 Mở/đóng session, xử lý lỗi "đã mở".
