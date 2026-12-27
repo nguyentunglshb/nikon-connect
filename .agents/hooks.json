@@ -1,0 +1,11 @@
+{
+  "nikon-check": {
+    "Stop": [
+      {
+        "type": "command",
+        "command": "bash -c 'd=$PWD; while [ ! -f \"$d/.agents/hooks/check.sh\" ] && [ \"$d\" != \"$(dirname \"$d\")\" ]; do d=$(dirname \"$d\"); done; bash \"$d/.agents/hooks/check.sh\" --hook'",
+        "timeout": 600
+      }
+    ]
+  }
+}
