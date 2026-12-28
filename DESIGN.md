@@ -14,10 +14,11 @@ Không dùng logo hay tên Claude trong app.
 | error | #F28B82 | #B3261E |
 
 ## Nguyên tắc
-- Nền quanh live view là đen trung tính (#000000) để không làm lệch cảm nhận màu ảnh.
+- Nền quanh live view và màn xem lại ảnh (Playback) là đen trung tính (#000000) để không làm lệch cảm nhận màu ảnh.
 - Cam đất chỉ dùng cho hành động chính và giá trị đang chọn.
 - Chữ trên nền cam dùng màu tối (chữ trắng không đủ tương phản).
 - Nút quay đang ghi phải khác rõ màu primary: đỏ, kèm biểu tượng và đồng hồ.
 - Vùng chạm tối thiểu 48dp. Ưu tiên bố cục ngang.
 - Thông số phơi sáng dùng chữ số đều nhau (tabular figures).
+- Bộ chọn ISO, khẩu độ, tốc độ và Picture Control bố trí gọn một chạm trên thanh điều khiển, không che vùng trung tâm live view; thông số không thể thay đổi ở chế độ hiện tại phải làm mờ rõ ràng.
 - Theo Material 3, tắt dynamic color để giữ tông màu.
