@@ -23,7 +23,7 @@
 ## M3. Live view
 - [ ] T13 (Zf) Bật/tắt live view, lấy một khung và lưu để xem header.
 - [x] T14 Tách JPEG khỏi header. Unit test bằng khung đã lưu.
-- [ ] T15 Vòng lặp khung hình bằng Flow, bỏ khung cũ khi vẽ không kịp.
+- [x] T15 Vòng lặp khung hình bằng Flow, bỏ khung cũ khi vẽ không kịp.
 - [ ] T16 (Zf) Hiển thị toàn màn hình, đo fps, chạy 10 phút không tràn bộ nhớ.
 
 ## M4. Điều khiển

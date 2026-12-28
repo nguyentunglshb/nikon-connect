@@ -6,7 +6,17 @@ import com.example.n_control.ptp.PtpConstants
 import com.example.n_control.ptp.PtpProtocolException
 import com.example.n_control.ptp.PtpSession
 import com.example.n_control.ptp.PtpTransport
+import com.example.n_control.ptp.PtpTransportException
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.buffer
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.yield
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.TimeSource
 
@@ -130,6 +140,89 @@ class NikonCamera(
     }
 
     /**
+     * Luồng khung hình Live View liên tục qua [Flow], dùng buffer `capacity = 1` với
+     * [BufferOverflow.DROP_OLDEST] để luôn bỏ khung cũ khi UI vẽ không kịp.
+     *
+     * - Khi [autoManageLiveView] = true: tự bật Live View lúc bắt đầu collect (nếu chưa bật)
+     *   và tự gọi [endLiveView] khi kết thúc/hủy collect (trừ khi đã gặp lỗi transport rút cáp).
+     * - Bỏ qua tối đa [maxConsecutiveMalformedFrames] khung JPEG hỏng thoáng qua liên tiếp
+     *   trước khi ném [PtpProtocolException].
+     */
+    fun liveViewFrames(
+        autoManageLiveView: Boolean = true,
+        minFrameIntervalMs: Long = 0L,
+        maxBusyRetries: Int = DEFAULT_LIVE_VIEW_BUSY_RETRIES,
+        retryDelayMs: Long = DEFAULT_LIVE_VIEW_RETRY_DELAY_MS,
+        maxConsecutiveMalformedFrames: Int = DEFAULT_MAX_MALFORMED_FRAMES
+    ): Flow<LiveViewFrame> {
+        require(minFrameIntervalMs >= 0L) { "minFrameIntervalMs must be >= 0" }
+        require(maxBusyRetries >= 0) { "maxBusyRetries must be >= 0" }
+        require(retryDelayMs >= 0L) { "retryDelayMs must be >= 0" }
+        require(maxConsecutiveMalformedFrames >= 0) { "maxConsecutiveMalformedFrames must be >= 0" }
+
+        return flow {
+            val startedByFlow = autoManageLiveView && !isLiveViewActive
+            var transportFailed = false
+            val streamOrigin = timeSource.markNow()
+            var sequenceNumber = 0L
+            var consecutiveMalformed = 0
+
+            try {
+                if (startedByFlow) {
+                    startLiveView()
+                }
+
+                while (currentCoroutineContext().isActive) {
+                    val frameStart = timeSource.markNow()
+                    val rawBytes = getLiveViewImage(
+                        maxBusyRetries = maxBusyRetries,
+                        retryDelayMs = retryDelayMs
+                    )
+                    val slice = try {
+                        findLiveViewJpegSlice(rawBytes)
+                    } catch (e: PtpProtocolException) {
+                        consecutiveMalformed++
+                        if (consecutiveMalformed > maxConsecutiveMalformedFrames) {
+                            throw e
+                        }
+                        continue
+                    }
+
+                    consecutiveMalformed = 0
+                    sequenceNumber++
+                    emit(
+                        LiveViewFrame(
+                            sequenceNumber = sequenceNumber,
+                            timestampMs = streamOrigin.elapsedNow().inWholeMilliseconds,
+                            rawBytes = rawBytes,
+                            jpegSlice = slice
+                        )
+                    )
+
+                    if (minFrameIntervalMs > 0L) {
+                        val elapsedMs = frameStart.elapsedNow().inWholeMilliseconds
+                        val remainingMs = minFrameIntervalMs - elapsedMs
+                        if (remainingMs > 0L) {
+                            delayFn(remainingMs)
+                        }
+                    }
+                    yield()
+                }
+            } catch (e: PtpTransportException) {
+                transportFailed = true
+                isLiveViewActive = false
+                throw e
+            } finally {
+                if (startedByFlow && isLiveViewActive && !transportFailed) {
+                    withContext(NonCancellable) {
+                        runCatching { endLiveView(timeoutMs = END_LIVE_VIEW_CLEANUP_TIMEOUT_MS) }
+                    }
+                }
+            }
+        }.buffer(capacity = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST)
+    }
+
+    /**
      * Chụp một tấm ảnh lưu vào thẻ nhớ máy ảnh, sau đó chờ máy trở về trạng thái sẵn sàng.
      * Ưu tiên `PTP_OC_NIKON_InitiateCaptureRecInMedia` (`0x9207`), fallback sang `PTP_OC_InitiateCapture` (`0x100E`).
      */
@@ -224,6 +317,8 @@ class NikonCamera(
         const val DEFAULT_POLL_INTERVAL_MS: Long = 100L
         const val DEFAULT_LIVE_VIEW_BUSY_RETRIES: Int = 20
         const val DEFAULT_LIVE_VIEW_RETRY_DELAY_MS: Long = 50L
+        const val DEFAULT_MAX_MALFORMED_FRAMES: Int = 3
+        private const val END_LIVE_VIEW_CLEANUP_TIMEOUT_MS: Int = 500
 
         private val DEVICE_READY_OK_CODES: Set<Int> = setOf(
             PtpConstants.RESPONSE_OK,

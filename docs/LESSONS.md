@@ -22,3 +22,8 @@ Bài nào kiểm tra tự động được thì thêm vào `.agents/hooks/check.
 - Lỗi: `toggleLiveView`/`grabLiveViewFrame` chặn khi đang `Capturing`, nhưng `capturePhoto`/`setAutofocus` và `ShutterControl` không chặn khi `LiveViewStatus.Busy`.
 - Nguyên nhân: Kiểm tra trạng thái bận rời rạc từng hàm thay vì dùng điều kiện `isCameraBusy` thống nhất cho cả ViewModel lẫn UI.
 - Quy tắc: Dùng một thuộc tính chung `isCameraBusy` để khóa hai chiều mọi lệnh điều khiển máy ảnh trên cả ViewModel và UI.
+
+### 2026-12-29 Vòng lặp Flow.buffer(DROP_OLDEST) cần yield() tránh starvation
+- Lỗi: `NikonCamera.liveViewFrames().take(2)` gây OOM khi test với `Dispatchers.Unconfined` trên `runBlocking`.
+- Nguyên nhân: `buffer(DROP_OLDEST)` không bao giờ suspend khi `emit()`, nên vòng lặp producer đồng bộ chiếm trọn single-threaded event loop và không nhường cho collector.
+- Quy tắc: Mọi vòng lặp producer vô hạn dùng `BufferOverflow.DROP_OLDEST` phải gọi `yield()` (khi không `delay`) sau mỗi lần `emit()`.
