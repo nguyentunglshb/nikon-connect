@@ -1,7 +1,10 @@
-export JAVA_HOME="${JAVA_HOME:-/Applications/Android Studio.app/Contents/jbr/Contents/Home}"
 #!/usr/bin/env bash
 # Chạy tay: bash .agents/hooks/check.sh
 # Stop hook của Antigravity gọi với --hook: luôn thoát 0 và in JSON ra stdout
+ANDROID_STUDIO_JBR="/Applications/Android Studio.app/Contents/jbr/Contents/Home"
+if [ -x "${ANDROID_STUDIO_JBR}/bin/jlink" ]; then
+  export JAVA_HOME="${ANDROID_STUDIO_JBR}"
+fi
 cd "$(dirname "$0")/../.." || exit 1
 
 if [ "$1" = "--hook" ]; then
@@ -32,7 +35,16 @@ for dir in $(find . -type d -name ui -path '*/src/main/*' 2>/dev/null); do
 done
 
 if [ -x ./gradlew ]; then
-  ./gradlew --quiet testDebugUnitTest lintDebug >&2 || report "Lỗi: test hoặc lint không đạt"
+  gradle_args=(--quiet testDebugUnitTest lintDebug)
+  if [ -n "${JAVA_HOME:-}" ] && [ -x "${JAVA_HOME}/bin/jlink" ]; then
+    gradle_args=(
+      -Dorg.gradle.java.home="${JAVA_HOME}"
+      -Porg.gradle.java.installations.auto-detect=false
+      -Porg.gradle.java.installations.paths="${JAVA_HOME}"
+      "${gradle_args[@]}"
+    )
+  fi
+  ./gradlew "${gradle_args[@]}" >&2 || report "Lỗi: test hoặc lint không đạt"
 else
   echo "Chưa có gradlew, bỏ qua test và lint."
 fi
