@@ -1,4 +1,4 @@
-# Harness cho Nikon Remote (Google Antigravity)
+# Harness cho N-Control (Google Antigravity)
 
 ## Cài
 1. Giải nén vào thư mục gốc project (nhớ thư mục ẩn `.agents`).

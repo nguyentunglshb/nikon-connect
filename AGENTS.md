@@ -1,4 +1,4 @@
-# Nikon Remote
+# N-Control
 
 App Android (iOS sau) điều khiển và làm màn hình phụ cho Nikon Zf qua cáp USB.
 Kotlin, Jetpack Compose, USB Host + PTP. Bối cảnh sản phẩm: `PRODUCT.md`. Giao diện: `DESIGN.md`.
