@@ -67,6 +67,7 @@ fun ConnectionScreen(
     onAutofocusChange: (Boolean) -> Unit = {},
     onToggleLiveView: () -> Unit = {},
     onGrabLiveViewFrame: () -> Unit = {},
+    onOpenLiveView: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     Scaffold(
@@ -89,7 +90,8 @@ fun ConnectionScreen(
                     onCapture = onCapture,
                     onAutofocusChange = onAutofocusChange,
                     onToggleLiveView = onToggleLiveView,
-                    onGrabLiveViewFrame = onGrabLiveViewFrame
+                    onGrabLiveViewFrame = onGrabLiveViewFrame,
+                    onOpenLiveView = onOpenLiveView
                 )
             } else {
                 PortraitConnectionLayout(
@@ -99,7 +101,8 @@ fun ConnectionScreen(
                     onCapture = onCapture,
                     onAutofocusChange = onAutofocusChange,
                     onToggleLiveView = onToggleLiveView,
-                    onGrabLiveViewFrame = onGrabLiveViewFrame
+                    onGrabLiveViewFrame = onGrabLiveViewFrame,
+                    onOpenLiveView = onOpenLiveView
                 )
             }
         }
@@ -114,7 +117,8 @@ private fun PortraitConnectionLayout(
     onCapture: () -> Unit,
     onAutofocusChange: (Boolean) -> Unit,
     onToggleLiveView: () -> Unit,
-    onGrabLiveViewFrame: () -> Unit
+    onGrabLiveViewFrame: () -> Unit,
+    onOpenLiveView: () -> Unit
 ) {
     Column(
         modifier = Modifier.fillMaxSize(),
@@ -139,7 +143,8 @@ private fun PortraitConnectionLayout(
             onCapture = onCapture,
             onAutofocusChange = onAutofocusChange,
             onToggleLiveView = onToggleLiveView,
-            onGrabLiveViewFrame = onGrabLiveViewFrame
+            onGrabLiveViewFrame = onGrabLiveViewFrame,
+            onOpenLiveView = onOpenLiveView
         )
     }
 }
@@ -152,7 +157,8 @@ private fun LandscapeConnectionLayout(
     onCapture: () -> Unit,
     onAutofocusChange: (Boolean) -> Unit,
     onToggleLiveView: () -> Unit,
-    onGrabLiveViewFrame: () -> Unit
+    onGrabLiveViewFrame: () -> Unit,
+    onOpenLiveView: () -> Unit
 ) {
     Row(
         modifier = Modifier.fillMaxSize(),
@@ -184,7 +190,8 @@ private fun LandscapeConnectionLayout(
                 onCapture = onCapture,
                 onAutofocusChange = onAutofocusChange,
                 onToggleLiveView = onToggleLiveView,
-                onGrabLiveViewFrame = onGrabLiveViewFrame
+                onGrabLiveViewFrame = onGrabLiveViewFrame,
+                onOpenLiveView = onOpenLiveView
             )
         }
     }
@@ -650,7 +657,8 @@ private fun ConnectionActions(
     onCapture: () -> Unit,
     onAutofocusChange: (Boolean) -> Unit,
     onToggleLiveView: () -> Unit,
-    onGrabLiveViewFrame: () -> Unit
+    onGrabLiveViewFrame: () -> Unit,
+    onOpenLiveView: () -> Unit
 ) {
     Column(
         modifier = Modifier.fillMaxWidth(),
@@ -708,6 +716,18 @@ private fun ConnectionActions(
                     controlsEnabled = !isBusy
                 )
                 if (state.supportsLiveView) {
+                    Button(
+                        onClick = onOpenLiveView,
+                        enabled = !isBusy,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .defaultMinSize(minHeight = 52.dp)
+                    ) {
+                        Text(
+                            text = stringResource(R.string.live_view_action_open_fullscreen),
+                            style = MaterialTheme.typography.labelLarge
+                        )
+                    }
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(12.dp)

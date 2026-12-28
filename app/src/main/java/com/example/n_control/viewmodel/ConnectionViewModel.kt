@@ -3,6 +3,8 @@ package com.example.n_control.viewmodel
 import android.app.Application
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
+import com.example.n_control.nikon.LiveViewFpsTracker
+import com.example.n_control.nikon.LiveViewFrame
 import com.example.n_control.nikon.LiveViewFrameSummary
 import com.example.n_control.nikon.NikonCamera
 import com.example.n_control.nikon.inspectLiveViewFrame
@@ -77,6 +79,17 @@ sealed interface LiveViewStatus {
 }
 
 /**
+ * Trạng thái luồng hiển thị Live View toàn màn hình (T16).
+ */
+data class LiveViewDisplayState(
+    val isOpen: Boolean = false,
+    val isStreaming: Boolean = false,
+    val latestFrame: LiveViewFrame? = null,
+    val fps: Double = 0.0,
+    val errorDetail: String? = null
+)
+
+/**
  * Trạng thái kết nối máy ảnh Nikon qua USB hiển thị cho tầng UI.
  */
 sealed interface ConnectionState {
@@ -149,12 +162,18 @@ class ConnectionViewModel(
     private val _state = MutableStateFlow<ConnectionState>(ConnectionState.Disconnected)
     val state: StateFlow<ConnectionState> = _state.asStateFlow()
 
+    private val _liveViewDisplay = MutableStateFlow(LiveViewDisplayState())
+    val liveViewDisplay: StateFlow<LiveViewDisplayState> = _liveViewDisplay.asStateFlow()
+
+    private val fpsTracker = LiveViewFpsTracker()
     private var connectionGeneration: Long = 0L
     private var activeDeviceId: Int? = null
     private var activeCamera: NikonCamera? = null
     private var connectJob: Job? = null
     private var captureJob: Job? = null
     private var liveViewJob: Job? = null
+    private var liveViewStreamJob: Job? = null
+    private var pendingStreamStopJob: Job? = null
     private var pendingCloseJob: Job? = null
 
     init {
@@ -204,6 +223,7 @@ class ConnectionViewModel(
         val camera = activeCamera ?: return
         val generation = connectionGeneration
         val useAf = autofocus ?: currentState.autofocusEnabled
+        val wasStreaming = _liveViewDisplay.value.isStreaming
 
         _state.value = currentState.copy(
             autofocusEnabled = useAf,
@@ -211,6 +231,13 @@ class ConnectionViewModel(
         )
         captureJob = scope.launch {
             try {
+                if (wasStreaming) {
+                    val existingStream = liveViewStreamJob
+                    liveViewStreamJob = null
+                    existingStream?.cancel()
+                    existingStream?.join()
+                }
+                pendingStreamStopJob?.join()
                 withContext(ioDispatcher) {
                     camera.capture(autofocus = useAf)
                 }
@@ -221,6 +248,9 @@ class ConnectionViewModel(
                     shotCount = updatedCount,
                     captureStatus = CaptureStatus.Succeeded(shotCount = updatedCount)
                 )
+                if (wasStreaming && _liveViewDisplay.value.isOpen) {
+                    launchLiveViewStream(camera, generation)
+                }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (e: PtpTransportException) {
@@ -241,6 +271,9 @@ class ConnectionViewModel(
                 _state.value = latest.copy(
                     captureStatus = CaptureStatus.Failed(reason = reason, detail = e.message)
                 )
+                if (wasStreaming && _liveViewDisplay.value.isOpen) {
+                    launchLiveViewStream(camera, generation)
+                }
             } catch (e: Exception) {
                 if (generation != connectionGeneration) return@launch
                 val latest = _state.value as? ConnectionState.Connected ?: return@launch
@@ -250,6 +283,115 @@ class ConnectionViewModel(
                         detail = e.message
                     )
                 )
+                if (wasStreaming && _liveViewDisplay.value.isOpen) {
+                    launchLiveViewStream(camera, generation)
+                }
+            }
+        }
+    }
+
+    /**
+     * Mở màn hình Live View toàn màn hình và bắt đầu luồng khung hình liên tục (T16).
+     */
+    fun startLiveViewStream() {
+        val currentState = _state.value as? ConnectionState.Connected ?: return
+        if (!currentState.supportsLiveView || currentState.isCameraBusy) return
+        val camera = activeCamera ?: return
+        val generation = connectionGeneration
+
+        launchLiveViewStream(camera, generation)
+    }
+
+    /**
+     * Dừng luồng Live View toàn màn hình, tắt Live View trên máy ảnh và giải phóng khung cuối.
+     */
+    fun stopLiveViewStream() {
+        val generation = connectionGeneration
+        val existingStream = liveViewStreamJob
+        liveViewStreamJob = null
+        existingStream?.cancel()
+        fpsTracker.reset()
+        _liveViewDisplay.value = LiveViewDisplayState(isOpen = false, isStreaming = false)
+
+        if (existingStream != null) {
+            val previousStop = pendingStreamStopJob
+            pendingStreamStopJob = scope.launch {
+                previousStop?.join()
+                existingStream.join()
+                if (generation != connectionGeneration || _liveViewDisplay.value.isStreaming) {
+                    return@launch
+                }
+                val currentState = _state.value as? ConnectionState.Connected ?: return@launch
+                val stillActive = activeCamera?.isLiveViewActive ?: false
+                if (currentState.liveViewActive != stillActive) {
+                    _state.value = currentState.copy(liveViewActive = stillActive)
+                }
+            }
+        } else {
+            val currentState = _state.value as? ConnectionState.Connected ?: return
+            val stillActive = activeCamera?.isLiveViewActive ?: false
+            if (currentState.liveViewActive != stillActive) {
+                _state.value = currentState.copy(liveViewActive = stillActive)
+            }
+        }
+    }
+
+    private fun launchLiveViewStream(camera: NikonCamera, generation: Long) {
+        val previousStream = liveViewStreamJob
+        val previousStop = pendingStreamStopJob
+        previousStream?.cancel()
+        fpsTracker.reset()
+        _liveViewDisplay.value = LiveViewDisplayState(
+            isOpen = true,
+            isStreaming = true,
+            latestFrame = _liveViewDisplay.value.latestFrame,
+            fps = 0.0,
+            errorDetail = null
+        )
+
+        val connected = _state.value as? ConnectionState.Connected
+        if (connected != null && !connected.liveViewActive) {
+            _state.value = connected.copy(liveViewActive = true)
+        }
+
+        liveViewStreamJob = scope.launch {
+            try {
+                // Đợi stream cũ hoàn tất cleanup EndLiveView trước khi khởi tạo stream mới
+                previousStream?.join()
+                previousStop?.join()
+                if (generation != connectionGeneration) return@launch
+
+                camera.liveViewFrames(autoManageLiveView = true).collect { frame ->
+                    if (generation != connectionGeneration) return@collect
+                    val fps = fpsTracker.recordFrame(frame.timestampMs)
+                    _liveViewDisplay.value = LiveViewDisplayState(
+                        isOpen = true,
+                        isStreaming = true,
+                        latestFrame = frame,
+                        fps = fps,
+                        errorDetail = null
+                    )
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (e: PtpTransportException) {
+                if (generation != connectionGeneration) return@launch
+                teardownConnection()
+                _state.value = ConnectionState.Error(
+                    reason = ConnectionErrorReason.USB_OPEN_FAILED,
+                    detail = e.message
+                )
+            } catch (e: Exception) {
+                if (generation != connectionGeneration) return@launch
+                _liveViewDisplay.value = _liveViewDisplay.value.copy(
+                    isOpen = true,
+                    isStreaming = false,
+                    errorDetail = e.message
+                )
+                val latest = _state.value as? ConnectionState.Connected
+                if (latest != null) {
+                    _state.value = latest.copy(liveViewActive = camera.isLiveViewActive)
+                }
             }
         }
     }
@@ -267,6 +409,7 @@ class ConnectionViewModel(
         _state.value = currentState.copy(liveViewStatus = LiveViewStatus.Busy)
         liveViewJob = scope.launch {
             try {
+                pendingStreamStopJob?.join()
                 withContext(ioDispatcher) {
                     if (turningOn) {
                         camera.startLiveView()
@@ -471,6 +614,12 @@ class ConnectionViewModel(
         captureJob = null
         liveViewJob?.cancel()
         liveViewJob = null
+        liveViewStreamJob?.cancel()
+        liveViewStreamJob = null
+        pendingStreamStopJob?.cancel()
+        pendingStreamStopJob = null
+        fpsTracker.reset()
+        _liveViewDisplay.value = LiveViewDisplayState()
         activeDeviceId = null
         val cameraToClose = activeCamera
         activeCamera = null

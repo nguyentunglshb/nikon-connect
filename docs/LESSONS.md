@@ -27,3 +27,8 @@ Bài nào kiểm tra tự động được thì thêm vào `.agents/hooks/check.
 - Lỗi: `NikonCamera.liveViewFrames().take(2)` gây OOM khi test với `Dispatchers.Unconfined` trên `runBlocking`.
 - Nguyên nhân: `buffer(DROP_OLDEST)` không bao giờ suspend khi `emit()`, nên vòng lặp producer đồng bộ chiếm trọn single-threaded event loop và không nhường cho collector.
 - Quy tắc: Mọi vòng lặp producer vô hạn dùng `BufferOverflow.DROP_OLDEST` phải gọi `yield()` (khi không `delay`) sau mỗi lần `emit()`.
+
+### 2026-12-29 Decode inBitmap bằng snapshotFlow.conflate() và join() stream cũ trước khi mở lại
+- Lỗi: `LaunchedEffect(seq)` hủy coroutine nhưng `BitmapFactory.decodeByteArray` blocking khiến 2 luồng gọi `inBitmap` song song; và `stopLiveViewStream`/`launchLiveViewStream` không `join()` job cũ nên `finally { endLiveView() }` tắt nhầm stream mới.
+- Nguyên nhân: Native blocking decode không bị ngắt bởi coroutine cancellation, còn cleanup `NonCancellable` của Flow chạy bất đồng bộ sau `cancel()`.
+- Quy tắc: Decode khung Live View tuần tự bằng một `LaunchedEffect(Unit)` dùng `snapshotFlow.conflate()` + `@Synchronized`; luôn `cancelAndJoin()` stream cũ trước khi đồng bộ trạng thái hoặc mở stream mới.

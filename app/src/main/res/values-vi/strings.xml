@@ -61,6 +61,11 @@
     <string name="connection_live_view_frame_info">Khung: %1$d B · Vị trí JPEG: %2$s</string>
     <string name="connection_live_view_saved_path">Đã lưu: %1$s</string>
     <string name="connection_live_view_failed">Lỗi Live View</string>
+    <string name="live_view_action_open_fullscreen">Mở Live View toàn màn hình</string>
+    <string name="live_view_action_close">Đóng</string>
+    <string name="live_view_waiting_frame">Đang chờ khung hình Live View…</string>
+    <string name="live_view_fps_badge">%1$s fps</string>
+    <string name="live_view_feed_description">Hình Live View trực tiếp từ %1$s</string>
     <string name="connection_action_scan">Kiểm tra lại</string>
     <string name="connection_action_request_permission">Yêu cầu lại quyền</string>
     <string name="connection_action_retry">Thử lại</string>

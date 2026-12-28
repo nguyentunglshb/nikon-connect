@@ -61,6 +61,11 @@
     <string name="connection_live_view_frame_info">Frame: %1$d B · JPEG offset: %2$s</string>
     <string name="connection_live_view_saved_path">Saved: %1$s</string>
     <string name="connection_live_view_failed">Live View error</string>
+    <string name="live_view_action_open_fullscreen">Fullscreen Live View</string>
+    <string name="live_view_action_close">Close</string>
+    <string name="live_view_waiting_frame">Waiting for Live View frame…</string>
+    <string name="live_view_fps_badge">%1$s fps</string>
+    <string name="live_view_feed_description">Live View feed from %1$s</string>
     <string name="connection_action_scan">Check connection</string>
     <string name="connection_action_request_permission">Request permission again</string>
     <string name="connection_action_retry">Retry</string>

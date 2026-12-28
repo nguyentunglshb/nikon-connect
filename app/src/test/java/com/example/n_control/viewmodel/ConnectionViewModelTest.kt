@@ -515,6 +515,213 @@ class ConnectionViewModelTest {
     }
 
     @Test
+    fun liveViewStream_updatesDisplayStateFpsAndStopsCleanly() {
+        val deviceInfoPayload = DeviceInfoParserTest.buildDeviceInfoBytes(
+            operations = listOf(
+                PtpConstants.OPERATION_GET_DEVICE_INFO,
+                PtpConstants.OPERATION_OPEN_SESSION,
+                com.example.n_control.nikon.NikonCamera.OPERATION_START_LIVE_VIEW,
+                com.example.n_control.nikon.NikonCamera.OPERATION_END_LIVE_VIEW,
+                com.example.n_control.nikon.NikonCamera.OPERATION_GET_LIVE_VIEW_IMG,
+                com.example.n_control.nikon.NikonCamera.OPERATION_DEVICE_READY
+            )
+        )
+        val rawFrame = ByteArray(32) + byteArrayOf(
+            0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 0xE0.toByte(),
+            0x01, 0x02, 0xFF.toByte(), 0xD9.toByte()
+        )
+        val frameReceived = java.util.concurrent.CountDownLatch(1)
+        val allowStop = java.util.concurrent.CountDownLatch(1)
+
+        val streamTransport = object : PtpTransport {
+            private val queue = ArrayDeque<ByteArray>()
+            private var servedFrames = 0
+
+            override fun write(buffer: ByteArray, offset: Int, length: Int, timeoutMs: Int) {
+                validateTransferBounds(buffer.size, offset, length, timeoutMs)
+                val opCode = (buffer[offset + 6].toInt() and 0xFF) or
+                    ((buffer[offset + 7].toInt() and 0xFF) shl 8)
+                val txId = (buffer[offset + 8].toInt() and 0xFF) or
+                    ((buffer[offset + 9].toInt() and 0xFF) shl 8) or
+                    ((buffer[offset + 10].toInt() and 0xFF) shl 16) or
+                    ((buffer[offset + 11].toInt() and 0xFF) shl 24)
+                when (opCode) {
+                    PtpConstants.OPERATION_GET_DEVICE_INFO -> {
+                        queue.addLast(encodeContainer(PtpConstants.CONTAINER_DATA, opCode, txId, deviceInfoPayload))
+                        queue.addLast(encodeContainer(PtpConstants.CONTAINER_RESPONSE, PtpConstants.RESPONSE_OK, txId))
+                    }
+                    com.example.n_control.nikon.NikonCamera.OPERATION_GET_LIVE_VIEW_IMG -> {
+                        if (servedFrames >= 1) {
+                            frameReceived.countDown()
+                            allowStop.await(2, java.util.concurrent.TimeUnit.SECONDS)
+                        }
+                        servedFrames++
+                        queue.addLast(encodeContainer(PtpConstants.CONTAINER_DATA, opCode, txId, rawFrame))
+                        queue.addLast(encodeContainer(PtpConstants.CONTAINER_RESPONSE, PtpConstants.RESPONSE_OK, txId))
+                    }
+                    else -> {
+                        queue.addLast(encodeContainer(PtpConstants.CONTAINER_RESPONSE, PtpConstants.RESPONSE_OK, txId))
+                    }
+                }
+            }
+
+            override fun read(buffer: ByteArray, offset: Int, length: Int, timeoutMs: Int): Int {
+                validateTransferBounds(buffer.size, offset, length, timeoutMs)
+                val next = queue.removeFirstOrNull()
+                    ?: throw PtpTransportException("No queued response")
+                next.copyInto(buffer, destinationOffset = offset)
+                return next.size
+            }
+
+            override fun close() = Unit
+        }
+
+        val port = FakeUsbCameraPort(
+            initialDevice = zfDevice,
+            permitted = true,
+            customTransportProvider = { streamTransport }
+        )
+        val viewModel = ConnectionViewModel(
+            usbPort = port,
+            ioDispatcher = Dispatchers.IO,
+            mainDispatcher = Dispatchers.Unconfined
+        )
+
+        // Chờ kết nối xong trên Dispatchers.IO
+        val deadline = System.currentTimeMillis() + 2_000L
+        while (viewModel.state.value !is ConnectionState.Connected && System.currentTimeMillis() < deadline) {
+            Thread.sleep(10)
+        }
+        assertTrue(viewModel.state.value is ConnectionState.Connected)
+
+        viewModel.startLiveViewStream()
+        assertTrue(frameReceived.await(2, java.util.concurrent.TimeUnit.SECONDS))
+
+        // Đợi StateFlow cập nhật khung đầu tiên
+        val frameDeadline = System.currentTimeMillis() + 2_000L
+        while (viewModel.liveViewDisplay.value.latestFrame == null && System.currentTimeMillis() < frameDeadline) {
+            Thread.sleep(10)
+        }
+        val streamingState = viewModel.liveViewDisplay.value
+        assertTrue(streamingState.isOpen)
+        assertTrue(streamingState.isStreaming)
+        assertTrue(streamingState.latestFrame != null)
+        assertTrue(streamingState.fps > 0.0)
+
+        viewModel.stopLiveViewStream()
+        allowStop.countDown()
+
+        val stoppedState = viewModel.liveViewDisplay.value
+        assertEquals(false, stoppedState.isOpen)
+        assertEquals(false, stoppedState.isStreaming)
+        assertEquals(null, stoppedState.latestFrame)
+
+        // Sau khi stream cũ hoàn tất EndLiveView, trạng thái liveViewActive trên Connected phải về false
+        val syncDeadline = System.currentTimeMillis() + 2_000L
+        while ((viewModel.state.value as ConnectionState.Connected).liveViewActive &&
+            System.currentTimeMillis() < syncDeadline
+        ) {
+            Thread.sleep(10)
+        }
+        assertEquals(false, (viewModel.state.value as ConnectionState.Connected).liveViewActive)
+    }
+
+    @Test
+    fun capturePhotoWhileStreaming_pausesStreamCapturesAndResumesStream() {
+        val deviceInfoPayload = DeviceInfoParserTest.buildDeviceInfoBytes(
+            operations = listOf(
+                PtpConstants.OPERATION_GET_DEVICE_INFO,
+                PtpConstants.OPERATION_OPEN_SESSION,
+                com.example.n_control.nikon.NikonCamera.OPERATION_START_LIVE_VIEW,
+                com.example.n_control.nikon.NikonCamera.OPERATION_END_LIVE_VIEW,
+                com.example.n_control.nikon.NikonCamera.OPERATION_GET_LIVE_VIEW_IMG,
+                com.example.n_control.nikon.NikonCamera.OPERATION_INITIATE_CAPTURE_REC_IN_MEDIA,
+                com.example.n_control.nikon.NikonCamera.OPERATION_DEVICE_READY
+            )
+        )
+        val rawFrame = ByteArray(32) + byteArrayOf(
+            0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 0xE0.toByte(),
+            0x01, 0x02, 0xFF.toByte(), 0xD9.toByte()
+        )
+        val firstFrameReady = java.util.concurrent.CountDownLatch(1)
+        val resumedFrameReady = java.util.concurrent.CountDownLatch(1)
+        val capturedFlag = java.util.concurrent.atomic.AtomicBoolean(false)
+
+        val transport = object : PtpTransport {
+            private val queue = ArrayDeque<ByteArray>()
+
+            override fun write(buffer: ByteArray, offset: Int, length: Int, timeoutMs: Int) {
+                validateTransferBounds(buffer.size, offset, length, timeoutMs)
+                val opCode = (buffer[offset + 6].toInt() and 0xFF) or
+                    ((buffer[offset + 7].toInt() and 0xFF) shl 8)
+                val txId = (buffer[offset + 8].toInt() and 0xFF) or
+                    ((buffer[offset + 9].toInt() and 0xFF) shl 8) or
+                    ((buffer[offset + 10].toInt() and 0xFF) shl 16) or
+                    ((buffer[offset + 11].toInt() and 0xFF) shl 24)
+                when (opCode) {
+                    PtpConstants.OPERATION_GET_DEVICE_INFO -> {
+                        queue.addLast(encodeContainer(PtpConstants.CONTAINER_DATA, opCode, txId, deviceInfoPayload))
+                        queue.addLast(encodeContainer(PtpConstants.CONTAINER_RESPONSE, PtpConstants.RESPONSE_OK, txId))
+                    }
+                    com.example.n_control.nikon.NikonCamera.OPERATION_GET_LIVE_VIEW_IMG -> {
+                        queue.addLast(encodeContainer(PtpConstants.CONTAINER_DATA, opCode, txId, rawFrame))
+                        queue.addLast(encodeContainer(PtpConstants.CONTAINER_RESPONSE, PtpConstants.RESPONSE_OK, txId))
+                        firstFrameReady.countDown()
+                        if (capturedFlag.get()) {
+                            resumedFrameReady.countDown()
+                        }
+                    }
+                    com.example.n_control.nikon.NikonCamera.OPERATION_INITIATE_CAPTURE_REC_IN_MEDIA -> {
+                        capturedFlag.set(true)
+                        queue.addLast(encodeContainer(PtpConstants.CONTAINER_RESPONSE, PtpConstants.RESPONSE_OK, txId))
+                    }
+                    else -> {
+                        queue.addLast(encodeContainer(PtpConstants.CONTAINER_RESPONSE, PtpConstants.RESPONSE_OK, txId))
+                    }
+                }
+            }
+
+            override fun read(buffer: ByteArray, offset: Int, length: Int, timeoutMs: Int): Int {
+                validateTransferBounds(buffer.size, offset, length, timeoutMs)
+                val next = queue.removeFirstOrNull()
+                    ?: throw PtpTransportException("No queued response")
+                next.copyInto(buffer, destinationOffset = offset)
+                return next.size
+            }
+
+            override fun close() = Unit
+        }
+
+        val port = FakeUsbCameraPort(
+            initialDevice = zfDevice,
+            permitted = true,
+            customTransportProvider = { transport }
+        )
+        val viewModel = ConnectionViewModel(
+            usbPort = port,
+            ioDispatcher = Dispatchers.IO,
+            mainDispatcher = Dispatchers.Unconfined
+        )
+
+        val connectDeadline = System.currentTimeMillis() + 2_000L
+        while (viewModel.state.value !is ConnectionState.Connected && System.currentTimeMillis() < connectDeadline) {
+            Thread.sleep(10)
+        }
+
+        viewModel.startLiveViewStream()
+        assertTrue(firstFrameReady.await(2, java.util.concurrent.TimeUnit.SECONDS))
+
+        viewModel.capturePhoto()
+        assertTrue(resumedFrameReady.await(2, java.util.concurrent.TimeUnit.SECONDS))
+
+        val connected = viewModel.state.value as ConnectionState.Connected
+        assertEquals(1, connected.shotCount)
+        assertTrue(viewModel.liveViewDisplay.value.isStreaming)
+
+        viewModel.stopLiveViewStream()
+    }
+
+    @Test
     fun disconnect_closesActiveTransportAndReturnsToDisconnected() {
         val port = FakeUsbCameraPort(initialDevice = zfDevice, permitted = true)
         val viewModel = createViewModel(port)
