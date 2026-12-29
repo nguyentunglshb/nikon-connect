@@ -12,9 +12,21 @@ class PtpBinaryReader(private val data: ByteArray) {
 
     fun hasRemaining(): Boolean = offset < data.size
 
+    fun readInt8(): Int {
+        ensureAvailable(1)
+        return data[offset++].toInt()
+    }
+
     fun readUInt8(): Int {
         ensureAvailable(1)
         return data[offset++].toInt() and 0xFF
+    }
+
+    fun readInt16(): Int {
+        ensureAvailable(2)
+        val value = readUInt16Le(data, offset).toShort().toInt()
+        offset += 2
+        return value
     }
 
     fun readUInt16(): Int {

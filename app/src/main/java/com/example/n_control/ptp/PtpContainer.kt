@@ -19,12 +19,16 @@ object PtpConstants {
     const val OPERATION_OPEN_SESSION: Int = 0x1002
     const val OPERATION_CLOSE_SESSION: Int = 0x1003
     const val OPERATION_INITIATE_CAPTURE: Int = 0x100E
+    const val OPERATION_GET_DEVICE_PROP_DESC: Int = 0x1014
+    const val OPERATION_GET_DEVICE_PROP_VALUE: Int = 0x1015
+    const val OPERATION_SET_DEVICE_PROP_VALUE: Int = 0x1016
 
     // Standard response codes — libgphoto2 camlibs/ptp2/ptp.h (PTP_RC_*)
     const val RESPONSE_OK: Int = 0x2001
     const val RESPONSE_GENERAL_ERROR: Int = 0x2002
     const val RESPONSE_SESSION_NOT_OPEN: Int = 0x2003
     const val RESPONSE_OPERATION_NOT_SUPPORTED: Int = 0x2005
+    const val RESPONSE_DEVICE_PROP_NOT_SUPPORTED: Int = 0x200A
     const val RESPONSE_DEVICE_BUSY: Int = 0x2019
     const val RESPONSE_SESSION_ALREADY_OPENED: Int = 0x201E
 }
