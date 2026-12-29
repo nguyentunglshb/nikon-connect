@@ -13,3 +13,7 @@
 .externalNativeBuild
 .cxx
 local.properties
+
+.agents/mcp_config.json
+local.properties
+/.idea/vcs.xml

@@ -33,3 +33,8 @@ ghi vào `docs/LESSONS.md` ngay (dùng skill `lesson`).
 ## Giao diện
 Dùng skill `/impeccable`: `shape` trước khi code màn hình mới, `critique` và `audit` khi xong, `polish` cuối cùng.
 Màu chỉ lấy từ theme, không viết mã màu trực tiếp trong composable.
+
+## Git và PR (thay cho bước "commit" ở quy trình trên)
+- Bắt đầu task bằng tool `start_task`, kết thúc bằng `finish_task` của MCP task-flow.
+- `finish_task` đánh dấu task, commit, push, tạo PR, merge và pull main. Không tự làm bằng lệnh git.
+- PR chưa merge được thì dừng và báo người dùng.
