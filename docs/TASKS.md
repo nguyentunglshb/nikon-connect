@@ -27,7 +27,7 @@
 - [x] T16 (Zf) Hiển thị toàn màn hình, đo fps, chạy 10 phút không tràn bộ nhớ.
 
 ## M4. Điều khiển & Xem ảnh
-- [ ] T17 Đọc ISO, khẩu độ, tốc độ màn trập và danh sách giá trị hợp lệ (giải mã `DevicePropDesc`, kèm unit test).
+- [x] T17 Đọc ISO, khẩu độ, tốc độ màn trập và danh sách giá trị hợp lệ (giải mã `DevicePropDesc`, kèm unit test).
 - [ ] T18 (Zf) UI chỉnh ISO, khẩu độ, tốc độ trên điện thoại (tích hợp trên màn Live View); chế độ không cho đổi thì làm mờ nút.
 - [ ] T19 Đọc danh sách và giá trị Picture Control hiện tại trên Nikon (đối chiếu `libgphoto2`, kèm unit test).
 - [ ] T20 (Zf) Chọn Picture Control trên điện thoại (UI gọn trên màn Live View/điều khiển, kiểm thử đổi Picture Control trực tiếp trên Zf).

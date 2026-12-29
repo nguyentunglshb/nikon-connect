@@ -2,6 +2,8 @@ package com.example.n_control.nikon
 
 import com.example.n_control.ptp.DeviceInfo
 import com.example.n_control.ptp.DeviceInfoParser
+import com.example.n_control.ptp.DevicePropDesc
+import com.example.n_control.ptp.DevicePropDescParser
 import com.example.n_control.ptp.PtpConstants
 import com.example.n_control.ptp.PtpProtocolException
 import com.example.n_control.ptp.PtpSession
@@ -34,6 +36,9 @@ class NikonCamera(
     private var supportedOperations: Set<Int>? = null
 
     @Volatile
+    private var supportedProperties: Set<Int>? = null
+
+    @Volatile
     var isLiveViewActive: Boolean = false
         private set
 
@@ -50,6 +55,79 @@ class NikonCamera(
             ?: throw PtpProtocolException("GetDeviceInfo không trả về dữ liệu")
         return DeviceInfoParser.parse(payload).also { info ->
             supportedOperations = info.operationsSupported
+            supportedProperties = info.devicePropertiesSupported
+        }
+    }
+
+    /**
+     * Đọc mô tả thuộc tính thiết bị (`GetDevicePropDesc` 0x1014), gồm giá trị hiện tại,
+     * quyền ghi (`GetSet`) và danh sách giá trị hợp lệ.
+     */
+    suspend fun getDevicePropDesc(propertyCode: Int): DevicePropDesc {
+        if (!isSessionOpen) {
+            openSession()
+        }
+        val response = session.execute(
+            operationCode = PtpConstants.OPERATION_GET_DEVICE_PROP_DESC,
+            propertyCode
+        )
+        val payload = response.data
+            ?: throw PtpProtocolException(
+                "GetDevicePropDesc(0x${propertyCode.toString(16).uppercase().padStart(4, '0')}) không trả về dữ liệu"
+            )
+        return DevicePropDescParser.parse(payload)
+    }
+
+    /**
+     * Đọc ISO (`0x500F`), khẩu độ (`0x5007`) và tốc độ màn trập (ưu tiên Nikon `0xD100`,
+     * fallback chuẩn `0x500D`) cùng danh sách giá trị hợp lệ.
+     */
+    suspend fun getExposureSettings(): ExposureSettings {
+        if (!isSessionOpen) {
+            openSession()
+        }
+        val props = supportedProperties
+
+        val iso = readOptionalProp(props, NikonExposureProperties.EXPOSURE_INDEX)
+            ?.toExposureParameter(::formatIsoValue)
+        val aperture = readOptionalProp(props, NikonExposureProperties.F_NUMBER)
+            ?.toExposureParameter(::formatApertureValue)
+
+        val shutter = when {
+            props == null || NikonExposureProperties.NIKON_EXPOSURE_TIME in props -> {
+                val nikonShutter = readOptionalProp(props, NikonExposureProperties.NIKON_EXPOSURE_TIME)
+                    ?.toExposureParameter(::formatNikonShutterSpeed)
+                nikonShutter ?: readOptionalProp(props, NikonExposureProperties.EXPOSURE_TIME)
+                    ?.toExposureParameter(::formatStandardExposureTime)
+            }
+            else -> {
+                readOptionalProp(props, NikonExposureProperties.EXPOSURE_TIME)
+                    ?.toExposureParameter(::formatStandardExposureTime)
+            }
+        }
+
+        return ExposureSettings(
+            iso = iso,
+            aperture = aperture,
+            shutterSpeed = shutter
+        )
+    }
+
+    private suspend fun readOptionalProp(
+        knownProps: Set<Int>?,
+        propertyCode: Int
+    ): DevicePropDesc? {
+        if (knownProps != null && propertyCode !in knownProps) return null
+        return try {
+            getDevicePropDesc(propertyCode)
+        } catch (e: PtpProtocolException) {
+            if (e.responseCode == PtpConstants.RESPONSE_OPERATION_NOT_SUPPORTED ||
+                e.responseCode == PtpConstants.RESPONSE_DEVICE_PROP_NOT_SUPPORTED
+            ) {
+                null
+            } else {
+                throw e
+            }
         }
     }
 
